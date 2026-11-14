@@ -296,6 +296,41 @@ internal fun lut(colors: List<Color>, brightness: Float, contrast: Float): IntAr
     }
 }
 
+/**
+ * A rendered spectrogram strip from [start] seconds at [pps] pixels per second. It is wider than the view, so scrolling
+ * only moves it; zooming, a new part of the analysis or leaving the strip renders a new one.
+ */
+internal class SpecTile(
+    val image: ImageBitmap, val start: Double, val pps: Double,
+    val spec: Spectrogram, val ready: Int, val maxFreq: Float, val lut: IntArray,
+) {
+    fun fits(spec: Spectrogram, ready: Int, maxFreq: Float, lut: IntArray, pps: Double) =
+        this.spec === spec && this.ready == ready && this.maxFreq == maxFreq && this.lut === lut && this.pps == pps
+
+    /** The strip's column under the left edge of a view starting at [viewStart], or -1 when [widthPx] don't fit. */
+    fun columnAt(viewStart: Double, widthPx: Int): Int {
+        val col = kotlin.math.floor((viewStart - start) * pps + 1e-6).toInt()
+        return if (col >= 0 && col + widthPx <= image.width) col else -1
+    }
+}
+
+/** The strip for the view: the cached one while it covers the view, else a new one with room for scrolling. */
+internal fun spectrogramTile(
+    cache: Array<SpecTile?>, spec: Spectrogram, ready: Int, viewStart: Double, pps: Double, widthPx: Int, maxFreq: Float, lut: IntArray,
+): SpecTile? {
+    if (widthPx <= 0 || !(pps > 0)) return null
+    val old = cache[0]
+    val panning = old != null && old.fits(spec, ready, maxFreq, lut, pps)
+    if (panning && old!!.columnAt(viewStart, widthPx) >= 0) return old
+    // panning gets a screen on each side; while zooming every frame differs, so only the view is rendered.
+    // Columns start on whole pixels of the timeline, so a scrolled strip lines up exactly.
+    val margin = if (panning) widthPx else 0
+    val firstCol = kotlin.math.floor(viewStart * pps).toLong() - margin
+    val start = firstCol / pps
+    val image = renderSpectrogram(spec, start, pps, widthPx + 2 * margin, maxFreq, lut) ?: return null
+    return SpecTile(image, start, pps, spec, ready, maxFreq, lut).also { cache[0] = it }
+}
+
 internal fun renderSpectrogram(spec: Spectrogram, viewStart: Double, pps: Double, widthPx: Int, maxFreq: Float, lut: IntArray): ImageBitmap? {
     if (widthPx <= 0) return null
     val melTop = Spectrogram.hzToMel(min(maxFreq.toDouble(), spec.maxFreq)) / Spectrogram.hzToMel(spec.maxFreq)
@@ -375,12 +410,11 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
     val cutByLastTap = remember { mutableStateOf(false) }
     val lastWheelStep = remember { mutableStateOf(0L) }
 
-    // spectrogram image for the current view
+    // spectrogram strip for the view, chosen while drawing: scrolling then only redraws the canvas, without
+    // composing the timeline again or rendering the spectrogram for every frame
     val spec = ed.spectrogram
-    val specImage = remember(spec, ed.spectrogramProgress, ed.viewStart, ed.pixelsPerSecond, size.width, view.maxFreq, colorLut, layout.showSpectrogram) {
-        if (spec == null || !layout.showSpectrogram) null
-        else renderSpectrogram(spec, ed.viewStart, ed.pixelsPerSecond, size.width, view.maxFreq, colorLut)
-    }
+    val specCache = remember { arrayOfNulls<SpecTile>(1) }
+    if (spec == null || !layout.showSpectrogram) specCache[0] = null
 
     // a new file fades in instead of popping, and its spectrogram fades in once it is there (Settings → Interface →
     // Animations; at once when they are off)
@@ -932,7 +966,9 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
             }
             ed.setViewWidth(this.size.width)
             val g = geom(size, density, layout, tierCount)
-            drawTimeline(ed, g, c, doc, specImage, measurer, tierStyle, smallStyle, specAppear.value)
+            val tile = if (spec == null || !layout.showSpectrogram) null
+                else spectrogramTile(specCache, spec, ed.spectrogramProgress, ed.viewStart, ed.pixelsPerSecond, this.size.width.toInt(), view.maxFreq, colorLut)
+            drawTimeline(ed, g, c, doc, tile, measurer, tierStyle, smallStyle, specAppear.value)
         }
         // the cursor follows the mouse and the playhead moves while playing: a separate layer, so the picture
         // under them isn't drawn again for every mouse move (that is slow on long recordings seen whole)
