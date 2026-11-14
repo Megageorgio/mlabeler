@@ -178,7 +178,7 @@ class Mcfl(config: String, weights: ByteArray) {
         for (i in a.indices) a[i] = a[i] / (peak + 1e-8f)
         val (lp, off, t) = frames(a, lid, threads) { progress(it * 0.9) }
         val k = phonemes.size
-        if (k > t) throw IllegalArgumentException("$k phonemes don't fit in ${t * fd()} s")
+        if (k > t) return phonemes.mapIndexed { i, label -> Segment(i.toDouble() * audio.duration / k, (i + 1).toDouble() * audio.duration / k, label) }
         val nl = labels.size
         // the language's B-/I- columns, log-softmaxed per frame (as the decoder without text does)
         val keep = phonemes(language) + shared

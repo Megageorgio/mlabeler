@@ -2265,7 +2265,8 @@ class EditorState(
 
     fun zoom(factor: Double, anchorTime: Double = viewStart + visibleDuration / 2) {
         val minPps = if (duration > 0) viewWidthPx / duration else 1.0
-        val newPps = (pixelsPerSecond * factor).coerceIn(minPps, 20000.0)
+        val maxPps = 20000.0
+        val newPps = (pixelsPerSecond * factor).coerceIn(minPps, maxPps.coerceAtLeast(minPps))
         val anchorX = (anchorTime - viewStart) * pixelsPerSecond
         viewGlide?.cancel()
         pixelsPerSecond = newPps
@@ -2298,7 +2299,7 @@ class EditorState(
 
     fun zoomTo(from: Double, to: Double) {
         val len = max(to - from, 0.02)
-        glideTo(from - len * 0.1, (viewWidthPx / (len * 1.2)).coerceIn(1.0, 20000.0))
+        glideTo(from - len * 0.1, (viewWidthPx / (len * 1.2)).coerceIn(1.0, 20000.0.coerceAtLeast(viewWidthPx / duration)))
     }
 
     private var viewGlide: Job? = null
