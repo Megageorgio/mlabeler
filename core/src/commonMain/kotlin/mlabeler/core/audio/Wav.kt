@@ -35,11 +35,13 @@ object Wav {
             when (id) {
                 "ds64" -> if (body + 16 <= bytes.size) ds64DataSize = bytes.le64(body + 8)
                 "fmt " -> {
-                    format = bytes.le16(body)
-                    channels = bytes.le16(body + 2)
-                    rate = bytes.le32(body + 4)
-                    bits = bytes.le16(body + 14)
-                    if (format == 0xFFFE && size >= 40) format = bytes.le16(body + 24) // sub-format GUID starts with the tag
+                    if (body + 16 <= bytes.size) {
+                        format = bytes.le16(body)
+                        channels = bytes.le16(body + 2)
+                        rate = bytes.le32(body + 4)
+                        bits = bytes.le16(body + 14)
+                        if (format == 0xFFFE && size >= 40 && body + 26 <= bytes.size) format = bytes.le16(body + 24)
+                    }
                 }
                 "data" -> {
                     if (size == 0xFFFFFFFFL && ds64DataSize >= 0) size = ds64DataSize
@@ -48,8 +50,8 @@ object Wav {
                     break
                 }
             }
+            if (size > Int.MAX_VALUE - (size.toInt() and 1)) break
             pos = body + size.toInt() + (size.toInt() and 1)
-            if (size > Int.MAX_VALUE) break
         }
         if (format < 0) throw AudioException("WAV has no format chunk")
         if (dataStart < 0) throw AudioException("WAV has no data")
