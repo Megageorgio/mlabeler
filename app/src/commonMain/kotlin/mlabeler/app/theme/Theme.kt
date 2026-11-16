@@ -79,6 +79,19 @@ data class Tokens(
     val laneAlpha: Float = -1f,
     /** How the program's own window title looks (menus in the window title): "" plain, "xp" blue and rounded, "classic" a flat stripe. */
     val windowStyle: String = "",
+    // more of the canvas from the theme (UX spec C4); the defaults are the colours used before, made for dark lanes
+    /** Note bars in the pitch lane (drawn half see-through) and their names. */
+    val note: Color = Color.White,
+    /** The pitch curve. */
+    val pitch: Color = Color(0xFF39E1FF),
+    /** F1, F2, F3 over the spectrogram. */
+    val formants: List<Color> = listOf(Color(0xFFFF4D4D), Color(0xFFFFB020), Color(0xFF7CFF6B)),
+    /** Piano keys at the left of the pitch lane: the white keys, the black keys, the line between two white keys. */
+    val pianoWhite: Color = Color(0xFFE6E6EA),
+    val pianoBlack: Color = Color(0xFF26262C),
+    val pianoLine: Color = Color(0xFF9A9AA2),
+    /** Oto markers: offset, overlap, preutterance, fixed, cutoff (the usual oto editor colours). */
+    val otoMarkers: List<Color> = listOf(Color(0xFF4F8DFF), Color(0xFF3CC47C), Color(0xFFFF4D5E), Color(0xFFFF8FD0), Color(0xFF4F8DFF)),
     /** Set by the app (not stored in theme files): the panel colours made solid, for menus, tooltips and dialogs. */
     val popup: Color = Color.Unspecified,
     val popupAlt: Color = Color.Unspecified,
@@ -97,6 +110,10 @@ data class Tokens(
 val Tokens.selectionFrame: Color get() = if (intervalFrame != Color.Unspecified) intervalFrame else accent
 
 private fun hex(v: Long) = Color(v or 0xFF000000)
+
+/** Marker colours for light lanes, where the usual ones are too pale (pink, light green). */
+private val otoOnLight = listOf(Color(0xFF2F6FE0), Color(0xFF1F9A5A), Color(0xFFE0283C), Color(0xFFC2407F), Color(0xFF2F6FE0))
+private val formantsOnLight = listOf(Color(0xFFC62828), Color(0xFFB86E00), Color(0xFF2A8A2A))
 
 object Themes {
     private val magma = listOf(0x000004L, 0x1c1044L, 0x4f127bL, 0x812581L, 0xb5367aL, 0xe55964L, 0xfb8761L, 0xfec287L, 0xfcfdbfL).map(::hex)
@@ -152,6 +169,7 @@ object Themes {
         playhead = hex(0xe03159), cursor = Color(0x881b1f27), selectionRange = Color(0x224e8a2c),
         tierText = hex(0x1b1f27), tierColors = listOf(hex(0x4e8a2c), hex(0x3461d1), hex(0xb7791f), hex(0x8e44c4), hex(0x0e8a91)),
         spectrogram = paper, radius = 8.dp, borderWidth = 1.dp, square = false,
+        note = hex(0x1b1f27), pitch = hex(0x0a7fb0), formants = formantsOnLight, otoMarkers = otoOnLight,
     )
 
     /** Square corners, hard borders, flat colours, monospace text. */
@@ -166,6 +184,8 @@ object Themes {
         tierText = hex(0x000000), tierColors = listOf(hex(0x000080), hex(0x006000), hex(0x806000), hex(0x800080), hex(0x008080)),
         spectrogram = gray.reversed(), radius = 0.dp, borderWidth = 1.dp, square = true, mono = true, checkboxes = true,
         windowStyle = "xp",
+        note = hex(0x000000), pitch = hex(0x0070c0), formants = listOf(hex(0xc00000), hex(0xa06000), hex(0x008000)),
+        otoMarkers = listOf(hex(0x0000c0), hex(0x008000), hex(0xc00000), hex(0xc000c0), hex(0x0000c0)),
     )
 
     val contrast = Tokens(
@@ -192,6 +212,7 @@ object Themes {
         tierText = hex(0x000000), tierColors = listOf(hex(0x000080), hex(0x006000), hex(0x806000), hex(0x800080), hex(0x008080)),
         spectrogram = listOf(hex(0xf0f0f0), hex(0xff0063)), radius = 10.dp, borderWidth = 1.dp, square = true, mono = true, checkboxes = true,
         boundLine = hex(0xff008b), boundWidth = 1f, boundStyle = "dash",
+        note = hex(0x000000), pitch = hex(0x0077aa), formants = formantsOnLight, otoMarkers = otoOnLight,
     )
 
     /** Autumn browns with slate accents, dark ink on light lanes. */
@@ -207,6 +228,8 @@ object Themes {
         spectrogram = listOf(hex(0xcfc1b2), hex(0x776e66), hex(0x302c29)),
         radius = 4.dp, borderWidth = 1.5.dp, square = false, mono = true,
         boundLine = Color(0xe5374f62), boundWidth = 1f, boundStyle = "dash",
+        // a dark theme with light lanes: the canvas colours are those for light lanes
+        note = hex(0x100806), pitch = hex(0x1d5f8a), formants = formantsOnLight, otoMarkers = otoOnLight,
     )
 
     val builtIn = listOf(modernDark, calmDark, modernLight, retro, fairy, contrast, mintaka)

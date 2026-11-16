@@ -43,6 +43,8 @@ object ThemeFiles {
         "text" to { it.text }, "muted" to { it.muted }, "accent" to { it.accent }, "onAccent" to { it.onAccent },
         "danger" to { it.danger }, "ok" to { it.ok }, "warn" to { it.warn }, "laneBg" to { it.laneBg },
         "wave" to { it.wave }, "waveCenter" to { it.waveCenter }, "bound" to { it.bound }, "boundSelected" to { it.boundSelected },
+        "note" to { it.note }, "pitch" to { it.pitch },
+        "pianoWhite" to { it.pianoWhite }, "pianoBlack" to { it.pianoBlack }, "pianoLine" to { it.pianoLine },
         "intervalSelected" to { it.intervalSelected }, "intervalHover" to { it.intervalHover }, "playhead" to { it.playhead },
         "cursor" to { it.cursor }, "selectionRange" to { it.selectionRange }, "tierText" to { it.tierText },
         "intervalFrame" to { it.selectionFrame },
@@ -67,6 +69,8 @@ object ThemeFiles {
         put("colors", buildJsonObject { for ((k, f) in colorKeys) put(k, hex(f(t))) })
         put("tierColors", JsonArray(t.tierColors.map { JsonPrimitive(hex(it)) }))
         put("spectrogram", JsonArray(t.spectrogram.map { JsonPrimitive(hex(it)) }))
+        put("formants", JsonArray(t.formants.map { JsonPrimitive(hex(it)) }))
+        put("otoMarkers", JsonArray(t.otoMarkers.map { JsonPrimitive(hex(it)) }))
         if (t.bgGradient.isNotEmpty()) put("bgGradient", JsonArray(t.bgGradient.map { JsonPrimitive(hex(it)) }))
         if (t.bgImage.isNotEmpty()) { put("bgImage", t.bgImage); put("bgImageAlpha", t.bgImageAlpha) }
         if (t.panelAlpha < 1f) put("panelAlpha", t.panelAlpha)
@@ -91,6 +95,11 @@ object ThemeFiles {
             intervalHover = c("intervalHover", base.intervalHover), playhead = c("playhead", base.playhead), cursor = c("cursor", base.cursor),
             selectionRange = c("selectionRange", base.selectionRange), tierText = c("tierText", base.tierText),
             tierColors = list("tierColors", base.tierColors), spectrogram = list("spectrogram", base.spectrogram),
+            note = c("note", base.note), pitch = c("pitch", base.pitch),
+            pianoWhite = c("pianoWhite", base.pianoWhite), pianoBlack = c("pianoBlack", base.pianoBlack), pianoLine = c("pianoLine", base.pianoLine),
+            // one colour per formant and per marker: a list of another length is not used
+            formants = list("formants", base.formants).takeIf { it.size == base.formants.size } ?: base.formants,
+            otoMarkers = list("otoMarkers", base.otoMarkers).takeIf { it.size == base.otoMarkers.size } ?: base.otoMarkers,
             radius = (o["radius"]?.jsonPrimitive?.floatOrNull ?: base.radius.value).dp,
             borderWidth = (o["borderWidth"]?.jsonPrimitive?.floatOrNull ?: base.borderWidth.value).dp,
             square = o["square"]?.jsonPrimitive?.booleanOrNull ?: base.square,
@@ -174,6 +183,8 @@ object ThemeFiles {
         "bg" -> t.copy(bg = c); "panel" -> t.copy(panel = c); "panelAlt" -> t.copy(panelAlt = c); "border" -> t.copy(border = c)
         "text" -> t.copy(text = c); "muted" -> t.copy(muted = c); "accent" -> t.copy(accent = c); "onAccent" -> t.copy(onAccent = c)
         "danger" -> t.copy(danger = c); "ok" -> t.copy(ok = c); "warn" -> t.copy(warn = c); "laneBg" -> t.copy(laneBg = c)
+        "note" -> t.copy(note = c); "pitch" -> t.copy(pitch = c)
+        "pianoWhite" -> t.copy(pianoWhite = c); "pianoBlack" -> t.copy(pianoBlack = c); "pianoLine" -> t.copy(pianoLine = c)
         "wave" -> t.copy(wave = c); "waveCenter" -> t.copy(waveCenter = c); "bound" -> t.copy(bound = c)
         "boundSelected" -> t.copy(boundSelected = c); "intervalSelected" -> t.copy(intervalSelected = c)
         "intervalHover" -> t.copy(intervalHover = c); "playhead" -> t.copy(playhead = c); "cursor" -> t.copy(cursor = c)

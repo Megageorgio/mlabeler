@@ -76,11 +76,18 @@ private val spectrogramT = L("Spectrogram colours (quiet → loud)", "Цвета
 private val addStop = L("Add a colour", "Добавить цвет")
 private val copyName = L("{0} (copy)", "{0} (копия)")
 
+private val groupCurves = L("Pitch and notes", "Высота тона и ноты")
+private val formantsT = L("Formants", "Форманты")
+private val otoMarkersT = L("Oto markers", "Маркеры oto")
+private val otoMarkerNames = listOf("Offset", "Overlap", "Preutterance", "Fixed", "Cutoff")
 private val colorNames = mapOf(
     "bg" to L("Background", "Фон"), "panel" to L("Panels", "Панели"), "panelAlt" to L("Panels, second shade", "Панели, второй оттенок"),
     "border" to L("Borders", "Рамки"), "text" to L("Text", "Текст"), "muted" to L("Secondary text", "Второстепенный текст"),
     "accent" to L("Accent", "Акцент"), "onAccent" to L("Text on accent", "Текст на акценте"),
     "danger" to L("Errors", "Ошибки"), "ok" to L("Good", "Хорошо"), "warn" to L("Warnings", "Предупреждения"),
+    "note" to L("Notes over the pitch", "Ноты на линии высоты"), "pitch" to L("Pitch curve", "Линия высоты тона"),
+    "pianoWhite" to L("Piano: white keys", "Пианино: белые клавиши"), "pianoBlack" to L("Piano: black keys", "Пианино: чёрные клавиши"),
+    "pianoLine" to L("Piano: lines between keys", "Пианино: линии между клавишами"),
     "laneBg" to L("Audio background", "Фон звука"), "wave" to L("Waveform", "Волна"), "waveCenter" to L("Zero line", "Нулевая линия"),
     "bound" to L("Boundaries", "Границы"), "boundSelected" to L("Selected boundary", "Выбранная граница"),
     "intervalSelected" to L("Selected interval", "Выбранный интервал"), "intervalHover" to L("Interval under the mouse", "Интервал под мышью"),
@@ -93,6 +100,7 @@ private val groups = listOf(
     groupStatus to listOf("danger", "ok", "warn"),
     groupTimeline to listOf("laneBg", "wave", "waveCenter", "bound", "boundSelected", "intervalSelected", "intervalFrame", "intervalHover",
         "playhead", "cursor", "selectionRange", "tierText"),
+    groupCurves to listOf("pitch", "note", "pianoWhite", "pianoBlack", "pianoLine"),
 )
 private val cursorLineT = L("Cursor line", "Линия курсора")
 private val boundTabT = L("A tab on top of the selected boundary", "Флажок над выбранной границей")
@@ -205,6 +213,15 @@ private fun ThemeEditor(app: AppState, theme: CustomTheme) {
     }
     Fold(tierColorsT()) {
         ColorList(tokens.tierColors, minCount = 1) { change(tokens.copy(tierColors = it)) }
+    }
+    // fixed lists: one colour for each formant and each marker
+    Fold(formantsT()) {
+        for ((i, col) in tokens.formants.withIndex()) ColorRow("F${i + 1}", col) { v -> change(tokens.copy(formants = tokens.formants.mapIndexed { j, x -> if (j == i) v else x })) }
+    }
+    Fold(otoMarkersT()) {
+        for ((i, col) in tokens.otoMarkers.withIndex()) ColorRow(otoMarkerNames.getOrElse(i) { "${i + 1}" }, col) { v ->
+            change(tokens.copy(otoMarkers = tokens.otoMarkers.mapIndexed { j, x -> if (j == i) v else x }))
+        }
     }
     Fold(spectrogramT()) {
         Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(c.radius)).background(Brush.horizontalGradient(tokens.spectrogram)))

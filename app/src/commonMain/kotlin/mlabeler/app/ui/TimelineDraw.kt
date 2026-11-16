@@ -725,14 +725,17 @@ internal fun DrawScope.drawHoverInterval(ed: EditorState, g: Geom, c: Tokens, x:
     if (b > a && top < g.height) drawRect(c.intervalHover, Offset(a, top), Size(b - a, min(g.tierH, g.height - top)))
 }
 
-/** Marker colours follow the usual oto editor convention. */
-internal val otoColors = mapOf(
-    mlabeler.core.format.OtoMarker.Left to Color(0xFF4F8DFF),
-    mlabeler.core.format.OtoMarker.Overlap to Color(0xFF3CC47C),
-    mlabeler.core.format.OtoMarker.Preutterance to Color(0xFFFF4D5E),
-    mlabeler.core.format.OtoMarker.Consonant to Color(0xFFFF8FD0),
-    mlabeler.core.format.OtoMarker.Right to Color(0xFF4F8DFF),
+/** The oto markers in the order of [Tokens.otoMarkers]. */
+private val otoMarkerOrder = listOf(
+    mlabeler.core.format.OtoMarker.Left, mlabeler.core.format.OtoMarker.Overlap, mlabeler.core.format.OtoMarker.Preutterance,
+    mlabeler.core.format.OtoMarker.Consonant, mlabeler.core.format.OtoMarker.Right,
 )
+
+/** A marker's colour from the theme (the usual oto editor colours, darker on light lanes). */
+internal fun otoColor(c: Tokens, m: mlabeler.core.format.OtoMarker): Color {
+    val i = otoMarkerOrder.indexOf(m)
+    return c.otoMarkers.getOrNull(i) ?: Themes.modernDark.otoMarkers[i]
+}
 
 internal fun DrawScope.drawOto(
     ed: EditorState, g: Geom, c: Tokens, tc: TimelineCache,
@@ -757,9 +760,9 @@ internal fun DrawScope.drawOto(
     // the same entry from the compared oto.ini, dashed
     ed.oto.referenceFor(e)?.let { r ->
         val ra = ed.oto.absolute(r)
-        for ((m, col) in otoColors) {
+        for (m in otoMarkerOrder) {
             val xx = x(ra.get(m) / 1000)
-            drawLine(col.copy(alpha = 0.8f), Offset(xx, top), Offset(xx, bottom), 1.5f * px, pathEffect = tc.dash(6 * px, 5 * px))
+            drawLine(otoColor(c, m).copy(alpha = 0.8f), Offset(xx, top), Offset(xx, bottom), 1.5f * px, pathEffect = tc.dash(6 * px, 5 * px))
         }
     }
     val shade = Color.Black.copy(alpha = if (c.dark) 0.5f else 0.25f)
@@ -768,7 +771,7 @@ internal fun DrawScope.drawOto(
     val k = x(a.consonant / 1000)
     drawRect(shade, Offset(0f, top), Size(max(0f, l), h))
     drawRect(shade, Offset(r, top), Size(max(0f, size.width - r), h))
-    drawRect(otoColors.getValue(mlabeler.core.format.OtoMarker.Consonant).copy(alpha = 0.16f), Offset(l, top), Size(max(0f, k - l), h))
+    drawRect(otoColor(c, mlabeler.core.format.OtoMarker.Consonant).copy(alpha = 0.16f), Offset(l, top), Size(max(0f, k - l), h))
     // each marker named at its own height, so close markers stay readable
     val names = listOf(
         mlabeler.core.format.OtoMarker.Left to "Offset", mlabeler.core.format.OtoMarker.Overlap to "Ovl",
@@ -778,7 +781,7 @@ internal fun DrawScope.drawOto(
     val labelTop = top + 28 * px
     for ((n, pair) in names.withIndex()) {
         val (m, name) = pair
-        val col = otoColors.getValue(m)
+        val col = otoColor(c, m)
         val xx = x(a.get(m) / 1000)
         val ly = labelTop + (n % 5) * 16 * px
         drawLine(col, Offset(xx, ly + 14 * px), Offset(xx, bottom), if (m == mlabeler.core.format.OtoMarker.Preutterance) 2.5f * px else 1.5f * px)
@@ -789,8 +792,6 @@ internal fun DrawScope.drawOto(
     }
     safeText(tc, e.alias, Offset(l + 6 * px, top + 6 * px), big.copy(color = c.text))
 }
-
-internal val pitchColor = Color(0xFF39E1FF)
 
 /** Pitch (own lane or over the spectrogram) and power curves. */
 internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: TimelineCache, small: TextStyle, x: (Double) -> Float) {
@@ -805,16 +806,17 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
         val spec = ed.spectrogram
         val maxF = min(ed.app.settings.view.maxFreq.toDouble(), spec?.maxFreq ?: 8000.0)
         val melTop = Spectrogram.hzToMel(maxF)
-        val colors = listOf(Color(0xFFFF4D4D), Color(0xFFFFB020), Color(0xFF7CFF6B))
+        val colors = c.formants
         val d = 2.5f * px
         val i0 = max(0, (v0 / fm.hop).toInt() - 1)
         for ((k, track) in fm.f.withIndex()) {
+            val col = colors.getOrNull(k) ?: Themes.modernDark.formants.getOrElse(k) { c.text }
             val i1 = min(track.size - 1, (v1 / fm.hop).toInt() + 1)
             for (i in i0..i1) {
                 val f = track[i]
                 if (f.isNaN() || f > maxF) continue
                 val yy = (g.specBottom - Spectrogram.hzToMel(f.toDouble()) / melTop * (g.specBottom - g.specTop)).toFloat()
-                drawRect(colors[k], Offset(x(i * fm.hop) - d / 2, yy - d / 2), Size(d, d))
+                drawRect(col, Offset(x(i * fm.hop) - d / 2, yy - d / 2), Size(d, d))
             }
         }
     }
@@ -838,7 +840,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                 val row = ((bottom - top) / (hi - lo)).toFloat()
                 y = { hz -> (bottom - (mlabeler.core.dsp.Pitch.hzToMidi(hz) - lo) / (hi - lo) * (bottom - top)).toFloat() }
                 val keyW = PIANO_KEYS * px
-                drawRect(Color(0xFFE6E6EA), Offset(0f, top), Size(keyW, bottom - top))
+                drawRect(c.pianoWhite, Offset(0f, top), Size(keyW, bottom - top))
                 clipRect(0f, top, w, bottom) {
                 for (m in kotlin.math.floor(lo).toInt()..kotlin.math.ceil(hi).toInt()) {
                     val yc = (bottom - (m - lo) / (hi - lo) * (bottom - top)).toFloat()
@@ -847,8 +849,8 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                     val octave = m % 12 == 0
                     if (octave || row >= 5 * px) drawLine(c.text.copy(alpha = if (octave) 0.16f else 0.04f), Offset(keyW, yc + row / 2), Offset(w, yc + row / 2), px)
                     // the keys: black ones shorter, a thin line between white ones
-                    if (black && row >= 2 * px) drawRect(Color(0xFF26262C), Offset(0f, yc - row / 2), Size(keyW * 0.62f, row))
-                    else if (row >= 3 * px && (m % 12 == 4 || m % 12 == 11)) drawLine(Color(0xFF9A9AA2), Offset(0f, yc - row / 2), Offset(keyW, yc - row / 2), px)
+                    if (black && row >= 2 * px) drawRect(c.pianoBlack, Offset(0f, yc - row / 2), Size(keyW * 0.62f, row))
+                    else if (row >= 3 * px && (m % 12 == 4 || m % 12 == 11)) drawLine(c.pianoLine, Offset(0f, yc - row / 2), Offset(keyW, yc - row / 2), px)
                     if (octave && row * 3 >= 11 * px) safeText(tc, "C${m / 12 - 1}", Offset(keyW + 3 * px, yc - 7 * px), small)
                 }
                 }
@@ -879,8 +881,9 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                 if (pen) path.lineTo(xx, yy) else path.moveTo(xx, yy)
                 pen = true
             }
-            if (over) drawPath(path, Color.Black.copy(alpha = 0.6f), style = Stroke(3.5f * px))
-            drawPath(path, pitchColor, style = Stroke(1.8f * px))
+            // a halo of the lane's own background keeps the curve readable over the spectrogram
+            if (over) drawPath(path, c.laneBg.copy(alpha = 0.6f), style = Stroke(3.5f * px))
+            drawPath(path, c.pitch, style = Stroke(1.8f * px))
             // the hand-drawn parts stand out; the analysed curve under them stays visible, faint
             val edits = ed.f0Edits
             val analysed = ed.pitch
@@ -897,7 +900,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                     if (f > 0f) { val yy = y(f.toDouble()).coerceIn(top, bottom); if (penU) under.lineTo(xx, yy) else under.moveTo(xx, yy); penU = true } else penU = false
                     if (e > 0f) { val yy = y(e.toDouble()).coerceIn(top, bottom); if (penD) drawn.lineTo(xx, yy) else drawn.moveTo(xx, yy); penD = true } else penD = false
                 }
-                drawPath(under, pitchColor.copy(alpha = 0.35f), style = Stroke(px, pathEffect = tc.dash(3 * px, 3 * px)))
+                drawPath(under, c.pitch.copy(alpha = 0.35f), style = Stroke(px, pathEffect = tc.dash(3 * px, 3 * px)))
                 drawPath(drawn, c.accent, style = Stroke(2.4f * px))
             }
             // notes as bars at their pitch, so they can be checked against the curve
@@ -911,7 +914,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                     val yy = y(440.0 * kotlin.math.exp((m - 69) / 12.0 * kotlin.math.ln(2.0)))
                     if (yy < top || yy > bottom) continue
                     val isSel = selNote != null && selNote.tier == noteK && selNote.index == ni
-                    val col = if (isSel) c.boundSelected else Color(0xFFFFFFFF)
+                    val col = if (isSel) c.boundSelected else c.note
                     // in the piano roll a note is one semitone high
                     val bh = if (over) 6 * px else max(6 * px, ((bottom - top) / (ed.pitchHi - ed.pitchLo)).toFloat() - 2 * px)
                     drawRoundRect(col.copy(alpha = if (isSel) 0.9f else 0.5f), Offset(x(n.start), yy - bh / 2), Size(x(n.end) - x(n.start), bh),
