@@ -33,6 +33,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -230,8 +232,8 @@ internal fun barGroups(app: AppState, ed: EditorState): List<BarGroup> {
 /** Groups shown in the left zone, next to the file, instead of with the tools. */
 private val leftGroups: Set<String> = emptySet()
 
-/** Groups shown over the middle of the canvas. */
-private val centreGroups: Set<String> = emptySet()
+/** Playback controls sit over the middle of the canvas, with the time readout. */
+private val centreGroups = setOf(ToolbarGroups.PLAY, ToolbarGroups.LOOP)
 
 /** Height of the one toolbar row: the labelled style needs two lines inside a button, icons alone do not. */
 internal fun barHeight(big: Boolean, labels: Boolean): Dp = when {
@@ -250,6 +252,7 @@ fun TopToolbar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetails: B
     val s = app.settings
     val labels = s.toolbar.labels
     val big = s.toolbar.big
+    Recompositions.hit("Toolbar")
     val groups = barGroups(app, ed)
     BarLayout(
         barHeight(big, labels), Modifier.background(c.panel),
@@ -288,11 +291,13 @@ private fun LeftZone(app: AppState, ed: EditorState, groups: List<BarGroup>) {
     }
 }
 
-/** Playback over the middle of the canvas. */
+/** Playback: the primary Play button, the loop, (while playback is slowed) the speed, and the time readout. */
 @Composable
 private fun CentreZone(app: AppState, ed: EditorState, groups: List<BarGroup>, labels: Boolean, big: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (g in groups) for (act in g.actions) BarBtn(act, labels, big)
+        if (groups.isNotEmpty()) Spacer(Modifier.width(6.dp))
+        TimeReadout(ed)
     }
 }
 
@@ -363,7 +368,10 @@ private fun BarLayout(
     centre: @Composable () -> Unit,
     right: @Composable () -> Unit,
 ) {
-    Layout({ Box { left() }; Box { centre() }; Box { right() } }, modifier.fillMaxWidth().height(height)) { measurables, cs ->
+    // the bar's own place in the window: the canvas bounds are in window coordinates
+    val barLeft = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    Layout({ Box { left() }; Box { centre() }; Box { right() } }, modifier.fillMaxWidth().height(height)
+        .onGloballyPositioned { barLeft.floatValue = it.positionInRoot().x }) { measurables, cs ->
         val gap = 8.dp.roundToPx()
         val h = cs.maxHeight
         fun loose(max: Int) = Constraints(0, max.coerceAtLeast(0), 0, h)
@@ -375,7 +383,7 @@ private fun BarLayout(
             l.place(gap / 2, y(l.height))
             r.place(cs.maxWidth - r.width - gap / 2, y(r.height))
             // over the canvas when it fits there, otherwise as close to it as the other zones allow
-            val middle = CanvasBounds.middle?.toInt() ?: (cs.maxWidth / 2)
+            val middle = CanvasBounds.middle?.let { (it - barLeft.floatValue).toInt() } ?: (cs.maxWidth / 2)
             val lo = l.width + gap
             val hi = (cs.maxWidth - r.width - cen.width - gap).coerceAtLeast(lo)
             cen.place((middle - cen.width / 2).coerceIn(lo, hi), y(cen.height))
@@ -387,6 +395,7 @@ private fun BarLayout(
 @Composable
 internal fun BarBtn(a: BarAction, labels: Boolean, big: Boolean) {
     a.custom?.let { return it(labels, big) }
+    if (a.primary && !labels) return PlayButton(a, big)
     if (!labels) return IconBarBtn(a, big)
     LabelledBtn(a, big)
 }
@@ -537,8 +546,9 @@ private fun QuickLanguageTool(app: AppState, labels: Boolean, big: Boolean) {
     }
 }
 
-/** The playback speed; a tap cycles it. */
+/** The playback speed: shown only while it is slowed, a tap cycles it (the key and the Go menu always work). */
 private fun speedAction(ed: EditorState, speed: Float): BarAction? {
+    if (speed >= 1f) return null
     return BarAction("speed", Icons.play, ToolLabels.speed, Commands.speed.title(), Commands.speed.keyLabel, onClick = { ed.cycleSpeed() }, custom = { labels, big ->
         SpeedTool(ed, speed, labels, big)
     })

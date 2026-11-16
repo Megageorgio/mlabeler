@@ -59,6 +59,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -207,7 +209,11 @@ private fun WideEditor(app: AppState, ed: EditorState, wc: WidthClass) {
                         VSplitter(!app.settings.layout.locked) { d -> app.update { it.copy(layout = it.layout.copy(filesWidth = (it.layout.filesWidth + d).coerceIn(180f, 520f))) } }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxHeight()) {
+                // where the canvas is, for the playback controls over its middle (read while laying out the bar)
+                Box(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { lc ->
+                    val x = lc.positionInRoot().x
+                    CanvasBounds.left = x; CanvasBounds.right = x + lc.size.width
+                }) {
                     EditorBody(app, ed)
                 }
                 androidx.compose.animation.AnimatedVisibility(right.isNotEmpty(), enter = enter(false), exit = exit(false)) {

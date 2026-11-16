@@ -508,14 +508,15 @@ data class AppSettings(
 
 /**
  * Items of the status bar (ids of [mlabeler.app.ui.StatusItems]) on each side, in order; the others are hidden.
- * By default (UX spec C5): where the cursor is, the selection and its length, files done, problems and the scale;
- * the work timers, the phoneme number and the help link are hidden (Settings → Interface → Status bar).
+ * By default (UX spec C5): the selection and its length, files done, problems and the scale; the work timers,
+ * the phoneme number and the help link are hidden (Settings → Interface → Status bar). The time under the cursor
+ * is on the toolbar, over the canvas, so it is not shown twice.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @kotlinx.serialization.KeepGeneratedSerializer
 @Serializable(with = StatusSettingsJson::class)
 data class StatusSettings(
-    val left: List<String> = listOf("cursor", "phoneme", "range"),
+    val left: List<String> = listOf("phoneme", "range"),
     // "work" shows only while something runs (analysis, the toolkit with its stop button)
     val right: List<String> = listOf("work", "done", "problems", "zoom"),
     val percent: Boolean = true,
