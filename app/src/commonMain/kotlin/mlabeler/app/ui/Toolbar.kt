@@ -186,8 +186,8 @@ internal fun barGroups(app: AppState, ed: EditorState): List<BarGroup> {
             ToolbarGroups.MODES -> if (oto) listOf(
                 a("oto-lock", Icons.link, ToolLabels.lock, Commands.otoLock, toggle = true, on = s.edit.otoLockedDrag),
             ) else listOf(
-                a("ripple", Icons.ripple, ToolLabels.ripple, Commands.ripple, title = S.ripple(), toggle = true, on = s.edit.ripple),
-                a("linked", Icons.link, ToolLabels.linked, Commands.linked, title = S.linked(), toggle = true, on = s.edit.linked),
+                a("ripple", Icons.ripple, ToolLabels.ripple, Commands.ripple, title = S.ripple() + " — " + S.rippleHint(), toggle = true, on = s.edit.ripple),
+                a("linked", Icons.link, ToolLabels.linked, Commands.linked, title = S.linked() + " — " + S.linkedHint(), toggle = true, on = s.edit.linked),
             )
             ToolbarGroups.SOUND -> if (oto) emptyList() else listOf(
                 a("sound", Icons.soundEdit, ToolLabels.sound, Commands.soundMode, toggle = true, on = ed.soundMode),
@@ -398,7 +398,7 @@ internal fun BarBtn(a: BarAction, labels: Boolean, big: Boolean) {
 /** An icon alone. */
 @Composable
 private fun IconBarBtn(a: BarAction, big: Boolean) {
-    IconBtn(a.icon, a.title, a.keys, a.enabled, a.on, size = if (big) 40.dp else targetSize, onClick = a.onClick)
+    BarIcon(a, big)
 }
 
 /** An icon with its name under it (the labelled style). */
