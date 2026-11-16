@@ -524,9 +524,12 @@ internal object TimelineStats {
     /** Texts laid out for the first time (a label scrolled into view, a new ruler time). */
     var newTexts = 0
     var track = false
+    /** Frames that drew the numbers of a dragged boundary, and the last text drawn ("line 1 | line 2"). */
+    var readouts = 0
+    var lastReadout: String? = null
     private val paragraphs = HashSet<Any>()
     private val texts = HashSet<Pair<String, TextStyle>>()
-    fun reset() { compositions = 0; frames = 0; drawNanos = 0; textMeasures = 0; textLayouts = 0; newTexts = 0 }
+    fun reset() { compositions = 0; frames = 0; drawNanos = 0; textMeasures = 0; textLayouts = 0; newTexts = 0; readouts = 0; lastReadout = null }
     fun counted(r: androidx.compose.ui.text.TextLayoutResult): androidx.compose.ui.text.TextLayoutResult {
         textMeasures++
         // a hit in the measurer's own cache gives back the same paragraph: only new paragraphs are real layouts
@@ -564,6 +567,28 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
     val lastTap = remember { mutableStateOf(Triple(0L, Offset.Zero, 0)) }
     val lastWheelStep = remember { mutableStateOf(0L) }
 
+    // the numbers next to a dragged boundary (UX spec B6): only the overlay's drawing reads them, so a drag still
+    // recomposes nothing; they fade out [READOUT_MS] after the release
+    val readout = remember { mutableStateOf<DragReadout?>(null) }
+    val readoutAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+    val readoutScope = rememberCoroutineScope()
+    val readoutFadeMs = rememberUpdatedState(Motion.ms(200))
+    val readoutJob = remember { arrayOfNulls<Job>(1) }
+    fun showReadout(r: DragReadout) {
+        readoutJob[0]?.cancel()
+        readout.value = r
+        readoutJob[0] = readoutScope.launch { readoutAlpha.snapTo(1f) }
+    }
+    fun hideReadout() {
+        readoutJob[0]?.cancel()
+        val fade = readoutFadeMs.value
+        readoutJob[0] = readoutScope.launch {
+            delay((READOUT_MS - fade).toLong())
+            if (fade > 0) readoutAlpha.animateTo(0f, androidx.compose.animation.core.tween(fade))
+            readout.value = null
+        }
+    }
+
     // spectrogram pictures, made in the background and picked while drawing
     val spec = ed.spectrogram
     val specScope = rememberCoroutineScope()
@@ -583,6 +608,8 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
     Box(modifier.background(c.laneBg).graphicsLayer { alpha = fileAppear.value }) {
         val tierStyle = TextStyle(fontSize = (layout.labelFontSize.coerceIn(8f, 48f) + if (Platform.isMobile) 2f else 0f).sp, color = c.tierText, fontFamily = T.font)
         val smallStyle = TextStyle(fontSize = 10.sp, color = c.muted, fontFamily = T.font)
+        // figures of equal width, so the numbers don't shake while they change
+        val readoutStyle = TextStyle(fontSize = 11.sp, color = c.text, fontFamily = T.font, fontFeatureSettings = "tnum")
 
         Canvas(
             Modifier.fillMaxSize()
@@ -929,11 +956,13 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             var moved = false
                             while (true) {
                                 val ev = awaitPointerEvent()
+                                if (moved && ev.changes.none { it.id == down.id && it.pressed }) hideReadout()
                                 val chg = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!chg.pressed) ed.endPreview()
                                 if (!chg.pressed) break
                                 if (!moved && !pastDragSlop(chg.position)) continue
                                 if (chg.positionChange() != Offset.Zero) {
+                                    if (!moved) showReadout(DragReadout(null, otoMarker, down.position.y))
                                     moved = true
                                     ed.oto.dragTo(otoMarker, timeAt(chg.position.x) + follow, ev.keyboardModifiers.isShiftPressed)
                                     ed.cursor = timeAt(chg.position.x) + follow
@@ -982,10 +1011,12 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             var moved = false
                             while (true) {
                                 val ev = awaitPointerEvent()
+                                if (moved && ev.changes.none { it.id == down.id && it.pressed }) hideReadout()
                                 if (twoFingers(ev)) {
                                     // the first finger of a pinch landed on a boundary: it isn't moved or selected
                                     ed.cancelDrag()
                                     ed.selection = selectedBefore
+                                    readoutJob[0]?.cancel(); readout.value = null
                                     pinch(ev)
                                     return@awaitEachGesture
                                 }
@@ -995,6 +1026,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                 if (!moved && !pastDragSlop(chg.position)) continue
                                 if (chg.positionChange() != Offset.Zero) {
                                     // a part selected by hand goes away as soon as a boundary is moved
+                                    if (!moved) showReadout(DragReadout(bound, null, down.position.y))
                                     if (!moved) ed.range = null
                                     moved = true
                                     val m = ev.keyboardModifiers
@@ -1135,6 +1167,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
             val g = geom(size, density, layout, tierCount)
             drawCursor(ed, g, c) { t -> ((t - ed.viewStart) * ed.pixelsPerSecond).toFloat() }
             drawSpectralMask(ed, g, c)
+            readout.value?.let { drawDragReadout(ed, g, c, measurer, it, readoutAlpha.value, readoutStyle) }
         }
         // the lock in the corner of the ruler fixes the sizes of lanes and side panels
         Box(Modifier.align(Alignment.TopEnd).padding(end = 2.dp)) {
@@ -1362,4 +1395,90 @@ internal fun DrawScope.drawSpectralMask(ed: EditorState, g: Geom, c: Tokens) {
     val core = r * (1f - ed.app.settings.clean.brushSoftness)
     if (core > 2 * density && core < r - density) drawCircle(c.text.copy(alpha = 0.5f), core, o,
         style = Stroke(1f * density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * density, 3 * density))))
+}
+
+/** How long the numbers of a dragged boundary stay after the release, fading at the end, ms. */
+internal const val READOUT_MS = 600
+
+/** What is being dragged, for its numbers: a boundary or an oto marker, and the height the press was at. */
+internal class DragReadout(val bound: BoundRef?, val marker: mlabeler.core.format.OtoMarker?, val y: Float)
+
+private fun fixed(v: Double, decimals: Int): String {
+    var f = 1L
+    repeat(decimals) { f *= 10 }
+    val n = kotlin.math.round(abs(v) * f).toLong()
+    val sign = if (v < 0 && n != 0L) "-" else ""
+    return if (decimals == 0) "$sign$n" else sign + (n / f) + "." + (n % f).toString().padStart(decimals, '0')
+}
+
+private val otoNames = mapOf(
+    mlabeler.core.format.OtoMarker.Left to "Offset", mlabeler.core.format.OtoMarker.Overlap to "Overlap",
+    mlabeler.core.format.OtoMarker.Preutterance to "Preutterance", mlabeler.core.format.OtoMarker.Consonant to "Consonant",
+    mlabeler.core.format.OtoMarker.Right to "Cutoff",
+)
+
+/**
+ * The time of what is dragged and its two lines: for a boundary its time (s.mmm) and the lengths of the parts on
+ * either side (ms); for an oto marker its value as oto.ini has it and its time.
+ */
+internal fun readoutText(ed: EditorState, r: DragReadout): Triple<Double, String, String>? {
+    r.bound?.let { b ->
+        val t = ed.doc?.tiers?.getOrNull(b.tier) as? IntervalTier ?: return null
+        if (b.bound !in t.bounds.indices) return null
+        val at = t.bounds[b.bound]
+        val left = if (b.bound > 0) fixed((at - t.bounds[b.bound - 1]) * 1000, 0) + " ms" else "–"
+        val right = if (b.bound < t.bounds.lastIndex) fixed((t.bounds[b.bound + 1] - at) * 1000, 0) + " ms" else "–"
+        return Triple(at, fixed(at, 3) + " s", "← $left · $right →")
+    }
+    val m = r.marker ?: return null
+    val e = ed.oto.current() ?: return null
+    val len = ed.audio?.durationMs ?: return null
+    val a = ed.oto.dragPreview ?: ed.oto.absolute(e)
+    val v = mlabeler.core.format.OtoEdits.set(e, a, len)
+    val value = when (m) {
+        mlabeler.core.format.OtoMarker.Left -> v.offset
+        mlabeler.core.format.OtoMarker.Overlap -> v.overlap
+        mlabeler.core.format.OtoMarker.Preutterance -> v.preutterance
+        mlabeler.core.format.OtoMarker.Consonant -> v.consonant
+        mlabeler.core.format.OtoMarker.Right -> v.cutoff
+    }
+    val at = a.get(m) / 1000
+    return Triple(at, "${otoNames[m]} ${fixed(value, 1)}", fixed(at, 3) + " s")
+}
+
+/**
+ * A small card beside the dragged boundary with its numbers (UX spec B6), in the panel colours with the accent as a
+ * thin edge. Drawn on the overlay only, from state read here, so the drag recomposes nothing.
+ */
+internal fun DrawScope.drawDragReadout(
+    ed: EditorState, g: Geom, c: Tokens, measurer: androidx.compose.ui.text.TextMeasurer, r: DragReadout, alpha: Float, style: TextStyle,
+) {
+    if (alpha <= 0.01f) return
+    val (time, l1, l2) = readoutText(ed, r) ?: return
+    TimelineStats.readouts++
+    TimelineStats.lastReadout = "$l1 | $l2"
+    val px = density
+    val x = ((time - ed.viewStart) * ed.pixelsPerSecond).toFloat()
+    val a = measurer.measure(l1, style)
+    val b = measurer.measure(l2, style.copy(color = c.muted))
+    val padX = 7 * px
+    val padY = 4 * px
+    val edge = 3 * px
+    val w = max(a.size.width, b.size.width) + 2 * padX + edge
+    val h = (a.size.height + b.size.height).toFloat() + 2 * padY
+    val gap = 10 * px
+    var left = x + gap
+    if (left + w > size.width - 2 * px) left = x - gap - w
+    left = left.coerceIn(2 * px, max(2 * px, size.width - w - 2 * px))
+    val top = (r.y - h - 14 * px).coerceIn(g.ruler + 2 * px, max(g.ruler + 2 * px, size.height - h - 2 * px))
+    val rad = androidx.compose.ui.geometry.CornerRadius(c.radius.toPx().coerceAtMost(h / 2))
+    val o = Offset(left, top)
+    val s = Size(w, h)
+    drawRoundRect(c.panel.copy(alpha = 0.94f * alpha), o, s, rad)
+    drawRoundRect(c.border.copy(alpha = c.border.alpha * alpha), o, s, rad, style = Stroke(px))
+    // the accent marks the card as the program's own, a thin bar inside its left edge
+    drawRoundRect(c.accent.copy(alpha = alpha), Offset(left + 3 * px, top + 4 * px), Size(edge - px, h - 8 * px),
+        androidx.compose.ui.geometry.CornerRadius(edge / 2))
+    drawText(a, topLeft = Offset(left + edge + padX, top + padY), alpha = alpha)
+    drawText(b, topLeft = Offset(left + edge + padX, top + padY + a.size.height), alpha = alpha)
 }
