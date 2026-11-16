@@ -86,13 +86,21 @@ private val colorNames = mapOf(
     "intervalSelected" to L("Selected interval", "Выбранный интервал"), "intervalHover" to L("Interval under the mouse", "Интервал под мышью"),
     "playhead" to L("Playhead", "Позиция воспроизведения"), "cursor" to L("Cursor", "Курсор"),
     "selectionRange" to L("Selected range", "Выделенный фрагмент"), "tierText" to L("Label text", "Текст меток"),
+    "intervalFrame" to L("Frame of the selected interval", "Рамка выбранного интервала"),
 )
 private val groups = listOf(
     groupUi to listOf("bg", "panel", "panelAlt", "border", "text", "muted", "accent", "onAccent"),
     groupStatus to listOf("danger", "ok", "warn"),
-    groupTimeline to listOf("laneBg", "wave", "waveCenter", "bound", "boundSelected", "intervalSelected", "intervalHover",
+    groupTimeline to listOf("laneBg", "wave", "waveCenter", "bound", "boundSelected", "intervalSelected", "intervalFrame", "intervalHover",
         "playhead", "cursor", "selectionRange", "tierText"),
 )
+private val cursorLineT = L("Cursor line", "Линия курсора")
+private val boundTabT = L("A tab on top of the selected boundary", "Флажок над выбранной границей")
+internal val calmDarkT = L("Calm dark", "Спокойная тёмная")
+
+/** Names of the built-in themes, for the swatches here and at the first start. */
+internal fun builtInThemeNames() = mapOf("modern-dark" to S.themeModernDark(), "calm-dark" to calmDarkT(), "modern-light" to S.themeModernLight(),
+    "retro" to S.themeRetro(), "retro-fairy" to S.themeFairy(), "contrast" to S.themeContrast(), "mintaka" to S.themeMintaka())
 
 /** Settings page: pick a theme; copies of themes can be changed in every detail. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -102,7 +110,7 @@ fun ThemesPage(app: AppState) {
     val s = app.settings
     val data = Platform.dataDir()
     val current = Themes.custom.firstOrNull { it.tokens.id == s.theme }
-    val names = mapOf("modern-dark" to S.themeModernDark(), "modern-light" to S.themeModernLight(), "retro" to S.themeRetro(), "retro-fairy" to S.themeFairy(), "contrast" to S.themeContrast(), "mintaka" to S.themeMintaka())
+    val names = builtInThemeNames()
     Fold(themesT()) {
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (t in Themes.builtIn) ThemeSwatch(t, names[t.id] ?: t.id, s.theme == t.id) { app.update { it.copy(theme = t.id) } }
@@ -184,6 +192,11 @@ private fun ThemeEditor(app: AppState, theme: CustomTheme) {
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((k, t) in listOf("dash" to dashT, "dot" to dotT, "solid" to solidT)) Chip(t(), tokens.boundStyle == k) { change(tokens.copy(boundStyle = k)) }
         }
+        Text(cursorLineT(), color = c.text, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((k, t) in listOf("dash" to dashT, "solid" to solidT)) Chip(t(), tokens.cursorStyle == k) { change(tokens.copy(cursorStyle = k)) }
+        }
+        SwitchLine(boundTabT(), tokens.boundTab) { change(tokens.copy(boundTab = it)) }
     }
     Fold(windowStyleT()) {
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

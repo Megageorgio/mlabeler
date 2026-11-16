@@ -87,6 +87,7 @@ import mlabeler.app.state.ViewSettings
 import mlabeler.app.theme.T
 import mlabeler.app.theme.Themes
 import mlabeler.app.theme.Tokens
+import mlabeler.app.theme.selectionFrame
 import mlabeler.core.check.Problem
 import mlabeler.core.check.Severity
 import mlabeler.core.dsp.Spectrogram
@@ -437,6 +438,8 @@ internal fun DrawScope.drawTimeline(
                     } },
                 )
             }
+            // a selected boundary has a tab at its top: told from the playhead by its form, not by colour alone
+            if (selected && c.boundTab) drawRect(c.boundSelected, Offset(xx - 4 * px, g.audioTop), Size(8 * px, 5 * px))
         }
         if (sel is Selection.Interval && sel.ref.tier == ed.guideTier && sel.ref.index < guide.size) {
             val a = x(guide.startOf(sel.ref.index))
@@ -468,8 +471,8 @@ internal fun DrawScope.drawTimeline(
             for ((top, bottom) in areas) {
                 if (bottom - top < bh + 4 * px) continue
                 val by = (top + (bottom - top) * g.namesY - bh / 2).coerceIn(top + 2 * px, bottom - bh - 2 * px)
-                drawRoundRect(if (selected) c.accent else c.panel.copy(alpha = 0.82f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(4 * px))
-                drawText(lay, color = if (selected) c.onAccent else c.text, topLeft = Offset(bx + 4 * px, by + px))
+                drawRoundRect(if (selected) c.selectionFrame else c.panel.copy(alpha = 0.82f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(4 * px))
+                drawText(lay, color = if (selected) selectedNameText(c) else c.text, topLeft = Offset(bx + 4 * px, by + px))
             }
         }
     }
@@ -566,7 +569,7 @@ internal fun DrawScope.drawIntervalTier(
         if (selected) {
             drawRect(c.intervalSelected, Offset(a, top), Size(b - a, h))
             // a clear frame, so the selected phoneme is easy to see
-            drawRect(c.accent, Offset(a + px, top + px), Size(max(0f, b - a - 2 * px), h - 2 * px), style = Stroke(2 * px))
+            drawRect(c.selectionFrame, Offset(a + px, top + px), Size(max(0f, b - a - 2 * px), h - 2 * px), style = Stroke(2 * px))
         }
         val text = tier.texts[i]
         if (text.isEmpty()) {
@@ -619,6 +622,8 @@ internal fun DrawScope.drawIntervalTier(
         if (!selected && xx - lastX < 3 * px) continue
         lastX = xx
         drawLine(if (selected) c.boundSelected else c.bound, Offset(xx, top), Offset(xx, bottom), if (selected) 3 * px else px)
+        // the same tab as over the audio: the selected boundary has a form of its own, not only a colour
+        if (selected && c.boundTab) drawRect(c.boundSelected, Offset(xx - 4 * px, top), Size(8 * px, 5 * px))
     }
 }
 
@@ -645,9 +650,27 @@ internal fun DrawScope.drawTextCut(layout: androidx.compose.ui.text.TextLayoutRe
 
 internal fun EditorState.laneTiers() = if (mode == Mode.Oto) 0 else (doc?.tiers?.size ?: 0) + referenceTiers.size
 
+/** Text on the box of a selected name: the accent's own text colour, or dark/light on a selection colour of its own. */
+private fun selectedNameText(c: Tokens): Color =
+    if (c.intervalFrame == Color.Unspecified) c.onAccent
+    else if (c.intervalFrame.red * 0.2126f + c.intervalFrame.green * 0.7152f + c.intervalFrame.blue * 0.0722f > 0.5f) Color(0xFF1A1405) else Color.White
+
+/**
+ * Dash effects of the cursor layer, kept here: that layer is redrawn on every mouse move and gets no cache of its
+ * own (it is drawn by [drawCursor], which the Timeline calls without one).
+ */
+private val cursorDashes = HashMap<Float, PathEffect>()
+
 internal fun DrawScope.drawCursor(ed: EditorState, g: Geom, c: Tokens, x: (Double) -> Float) {
     val px = density
-    ed.cursor?.let { cur -> val xx = x(cur); if (xx in 0f..size.width) drawLine(c.cursor, Offset(xx, g.ruler), Offset(xx, g.height), px) }
+    // the cursor and the playhead differ by form as well as colour: dashed thin against solid thick (UX spec C1)
+    ed.cursor?.let { cur ->
+        val xx = x(cur)
+        if (xx in 0f..size.width) {
+            val dash = if (c.cursorStyle == "dash") cursorDashes.getOrPut(px) { PathEffect.dashPathEffect(floatArrayOf(5 * px, 4 * px)) } else null
+            drawLine(c.cursor, Offset(xx, g.ruler), Offset(xx, g.height), px, pathEffect = dash)
+        }
+    }
     ed.playhead?.let { p -> val xx = x(p); if (xx in 0f..size.width) drawLine(c.playhead, Offset(xx, 0f), Offset(xx, g.height), 2 * px) }
 }
 

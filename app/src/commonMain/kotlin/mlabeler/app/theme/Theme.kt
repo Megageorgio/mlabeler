@@ -82,17 +82,34 @@ data class Tokens(
     /** Set by the app (not stored in theme files): the panel colours made solid, for menus, tooltips and dialogs. */
     val popup: Color = Color.Unspecified,
     val popupAlt: Color = Color.Unspecified,
+    /**
+     * The frame around the selected interval and the box of a selected name over the audio (Unspecified = [accent]).
+     * With [boundSelected] it is the colour of the selection, which the data keep for themselves (UX spec C1).
+     */
+    val intervalFrame: Color = Color.Unspecified,
+    /** How the cursor line looks: "solid" or "dash" (the playhead is always solid, so the two differ by form too). */
+    val cursorStyle: String = "solid",
+    /** A selected boundary gets a small tab at its top, so it is told from the playhead by form, not colour alone. */
+    val boundTab: Boolean = false,
 )
+
+/** [Tokens.intervalFrame] as used. */
+val Tokens.selectionFrame: Color get() = if (intervalFrame != Color.Unspecified) intervalFrame else accent
 
 private fun hex(v: Long) = Color(v or 0xFF000000)
 
 object Themes {
     private val magma = listOf(0x000004L, 0x1c1044L, 0x4f127bL, 0x812581L, 0xb5367aL, 0xe55964L, 0xfb8761L, 0xfec287L, 0xfcfdbfL).map(::hex)
+    /**
+     * Magma with a quieter floor: the quiet part (noise, where magma is a saturated purple) darker and greyer, the
+     * loud part — the harmonics, the information — as bright as in magma (UX spec C1, the calm-dark theme).
+     */
+    private val magmaCalm = listOf(0x0b0b10L, 0x141219L, 0x1f1a28L, 0x352540L, 0x6a2f6aL, 0xc0476fL, 0xfb8761L, 0xfec287L, 0xfcfdbfL).map(::hex)
     private val ice = listOf(0x0b0e14L, 0x14233aL, 0x1d4e7aL, 0x2b84a8L, 0x5fbfc9L, 0xb6e6e2L, 0xf4fbf7L).map(::hex)
     private val gray = listOf(0x0f0f0fL, 0xf0f0f0L).map(::hex)
     private val paper = listOf(0xfbfaf7L, 0xd8d3c8L, 0x8a8577L, 0x34322dL, 0x000000L).map(::hex)
 
-    val palettes = mapOf("magma" to magma, "ice" to ice, "gray" to gray, "paper" to paper)
+    val palettes = mapOf("magma" to magma, "magma-calm" to magmaCalm, "ice" to ice, "gray" to gray, "paper" to paper)
 
     val modernDark = Tokens(
         id = "modern-dark", dark = true,
@@ -104,6 +121,25 @@ object Themes {
         playhead = hex(0xff5c7a), cursor = Color(0x99e6e8ec), selectionRange = Color(0x29a6cf82),
         tierText = hex(0xe6e8ec), tierColors = listOf(hex(0xa6cf82), hex(0x7aa2ff), hex(0xf2c46d), hex(0xd99cff), hex(0x5fd0d6)),
         spectrogram = magma, radius = 8.dp, borderWidth = 1.dp, square = false,
+    )
+
+    /**
+     * A calmer look to choose (UX spec C1): the interface keeps mLabeler's green accent, while the data get their
+     * own colours — a neutral grey-green waveform, one amber for everything selected (used for nothing else), a
+     * spectrogram with a quieter floor, a dashed cursor and a tab on the selected boundary.
+     */
+    val calmDark = Tokens(
+        id = "calm-dark", dark = true,
+        bg = hex(0x16181c), panel = hex(0x1d2026), panelAlt = hex(0x252932), border = hex(0x323743),
+        text = hex(0xe6e8ec), muted = hex(0x8c93a1), accent = hex(0xa6cf82), onAccent = hex(0x15240c),
+        danger = hex(0xff6b6b), ok = hex(0x4fc9b0), warn = hex(0xff9e57),
+        laneBg = hex(0x121419), wave = hex(0xccd3c1), waveCenter = hex(0x2a2f3a),
+        bound = hex(0xc9cfdb), boundSelected = hex(0xffc247), intervalSelected = Color(0x40ffc247), intervalHover = Color(0x1fffffff),
+        playhead = hex(0xff5c7a), cursor = Color(0x99e6e8ec), selectionRange = Color(0x26ffc247),
+        // amber is the selection's: the third tier colour (amber in modern-dark) is coral here
+        tierText = hex(0xe6e8ec), tierColors = listOf(hex(0xa6cf82), hex(0x7aa2ff), hex(0xf28b82), hex(0xd99cff), hex(0x5fd0d6)),
+        spectrogram = magmaCalm, radius = 8.dp, borderWidth = 1.dp, square = false,
+        intervalFrame = hex(0xffc247), cursorStyle = "dash", boundTab = true,
     )
 
     val modernLight = Tokens(
@@ -173,7 +209,7 @@ object Themes {
         boundLine = Color(0xe5374f62), boundWidth = 1f, boundStyle = "dash",
     )
 
-    val builtIn = listOf(modernDark, modernLight, retro, fairy, contrast, mintaka)
+    val builtIn = listOf(modernDark, calmDark, modernLight, retro, fairy, contrast, mintaka)
 
     /** Themes from files (see ThemeFiles). */
     var custom by androidx.compose.runtime.mutableStateOf<List<CustomTheme>>(emptyList())

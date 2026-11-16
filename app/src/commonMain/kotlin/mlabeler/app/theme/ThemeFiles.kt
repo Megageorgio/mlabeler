@@ -45,6 +45,7 @@ object ThemeFiles {
         "wave" to { it.wave }, "waveCenter" to { it.waveCenter }, "bound" to { it.bound }, "boundSelected" to { it.boundSelected },
         "intervalSelected" to { it.intervalSelected }, "intervalHover" to { it.intervalHover }, "playhead" to { it.playhead },
         "cursor" to { it.cursor }, "selectionRange" to { it.selectionRange }, "tierText" to { it.tierText },
+        "intervalFrame" to { it.selectionFrame },
     )
 
     fun encode(t: Tokens, id: String, name: String): String = json.encodeToString(JsonObject.serializer(), buildJsonObject {
@@ -61,6 +62,8 @@ object ThemeFiles {
         put("boundWidth", t.boundWidth)
         put("boundStyle", t.boundStyle)
         put("windowStyle", t.windowStyle)
+        put("cursorStyle", t.cursorStyle)
+        put("boundTab", t.boundTab)
         put("colors", buildJsonObject { for ((k, f) in colorKeys) put(k, hex(f(t))) })
         put("tierColors", JsonArray(t.tierColors.map { JsonPrimitive(hex(it)) }))
         put("spectrogram", JsonArray(t.spectrogram.map { JsonPrimitive(hex(it)) }))
@@ -72,6 +75,7 @@ object ThemeFiles {
 
     fun decode(text: String): Pair<Tokens, String>? = runCatching {
         val o = json.parseToJsonElement(text).jsonObject
+        // keys a file lacks (written by an older version, or by hand) come from its base theme
         val base = Themes.builtIn.firstOrNull { it.id == o["base"]?.jsonPrimitive?.content } ?: Themes.modernDark
         val cs = o["colors"]?.jsonObject ?: JsonObject(emptyMap())
         fun c(k: String, d: Color) = cs[k]?.jsonPrimitive?.content?.let { color(it) } ?: d
@@ -96,6 +100,9 @@ object ThemeFiles {
             boundWidth = o["boundWidth"]?.jsonPrimitive?.floatOrNull ?: base.boundWidth,
             boundStyle = o["boundStyle"]?.jsonPrimitive?.content ?: base.boundStyle,
             windowStyle = o["windowStyle"]?.jsonPrimitive?.content ?: base.windowStyle,
+            intervalFrame = c("intervalFrame", base.intervalFrame),
+            cursorStyle = o["cursorStyle"]?.jsonPrimitive?.content ?: base.cursorStyle,
+            boundTab = o["boundTab"]?.jsonPrimitive?.booleanOrNull ?: base.boundTab,
             bgGradient = o["bgGradient"]?.jsonArray?.mapNotNull { color(it.jsonPrimitive.content) }?.takeIf { it.size >= 2 } ?: base.bgGradient,
             bgImage = o["bgImage"]?.jsonPrimitive?.content ?: base.bgImage,
             bgImageAlpha = o["bgImageAlpha"]?.jsonPrimitive?.floatOrNull ?: base.bgImageAlpha,
@@ -171,6 +178,7 @@ object ThemeFiles {
         "boundSelected" -> t.copy(boundSelected = c); "intervalSelected" -> t.copy(intervalSelected = c)
         "intervalHover" -> t.copy(intervalHover = c); "playhead" -> t.copy(playhead = c); "cursor" -> t.copy(cursor = c)
         "selectionRange" -> t.copy(selectionRange = c); "tierText" -> t.copy(tierText = c)
+        "intervalFrame" -> t.copy(intervalFrame = c)
         else -> t
     }
 }
