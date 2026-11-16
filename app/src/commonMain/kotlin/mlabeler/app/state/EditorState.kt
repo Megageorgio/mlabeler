@@ -2700,11 +2700,15 @@ class EditorState(
         play(from, lp.second, loop, keepRange = lp.first)
     }
 
+    /** Tests: told every part asked to play (seconds). */
+    internal var onPlay: ((Double, Double) -> Unit)? = null
+
     fun play(
         from: Double, to: Double, loop: Boolean = settings.edit.loop, speed: Double = settings.edit.speed.toDouble(),
         keepRange: Double? = null,
     ) {
         val a = audio ?: return
+        onPlay?.invoke(from, to)
         finishEditing()
         stop()
         lastPlay = Triple(keepRange ?: from, to, loop)
