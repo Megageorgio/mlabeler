@@ -444,7 +444,8 @@ internal fun DrawScope.drawTimeline(
         if (sel is Selection.Interval && sel.ref.tier == ed.guideTier && sel.ref.index < guide.size) {
             val a = x(guide.startOf(sel.ref.index))
             val b = x(guide.endOf(sel.ref.index))
-            drawRect(c.intervalSelected.copy(alpha = c.intervalSelected.alpha * 0.45f), Offset(a, g.audioTop), Size(b - a, g.audioBottom - g.audioTop))
+            // light enough over the audio that the waveform stays readable under it (about 18% for a 25% selection)
+            drawRect(c.intervalSelected.copy(alpha = c.intervalSelected.alpha * 0.72f), Offset(a, g.audioTop), Size(b - a, g.audioBottom - g.audioTop))
         }
     }
 
@@ -478,6 +479,8 @@ internal fun DrawScope.drawTimeline(
     }
 
     // tiers
+    val nameStyle = tierStyle.copy(fontSize = 10.sp, color = c.muted)
+    val labelH = tc.text("Ag", tierStyle).size.height
     for ((k, tier) in doc.tiers.withIndex()) {
         val top = g.tierTop(k)
         val bottom = top + g.tierH
@@ -487,10 +490,17 @@ internal fun DrawScope.drawTimeline(
         drawLine(if (g.overlay) c.accent.copy(alpha = 0.6f) else c.border, Offset(0f, top), Offset(w, top), px)
         val tierColor = c.tierColors[k % c.tierColors.size]
         drawRect(tierColor, Offset(0f, top), Size(3 * px, g.tierH))
+        // the tier's name sits in the top left corner; when the tier is tall enough the labels are centred below it,
+        // so the name never covers the first label (UX spec C2); a lower tier shows the name only where no label is
+        val layoutName = tc.text(tier.name, nameStyle, single = false)
+        val band = layoutName.size.height + 2 * px
+        val roomy = g.tierH >= band + labelH + 2 * px
+        val labelTop = if (roomy) top + band else top
         clipRect(0f, top, w, bottom) {
+            var firstText = Float.POSITIVE_INFINITY
             when (tier) {
                 is IntervalTier -> {
-                    drawIntervalTier(ed, k, tier, top, bottom, c, tc, tierStyle, problemsByTier[k].orEmpty(), ::x, tEnd)
+                    firstText = drawIntervalTier(ed, k, tier, top, bottom, c, tc, tierStyle, problemsByTier[k].orEmpty(), ::x, tEnd, labelTop)
                     // what autolabel, a plugin or undo has just changed, fading out
                     val glow = ed.changeGlow
                     if (glow > 0f) ed.changedSpans[k]?.forEach { (a, b) ->
@@ -508,7 +518,8 @@ internal fun DrawScope.drawTimeline(
                     if (p.time < v0 || p.time > tEnd) continue
                     val xx = x(p.time)
                     drawLine(c.bound, Offset(xx, top), Offset(xx, bottom), px)
-                    safeText(tc, p.text, Offset(xx + 3 * px, top + 4 * px), tierStyle)
+                    if (p.text.isNotEmpty()) firstText = min(firstText, xx + 3 * px)
+                    safeText(tc, p.text, Offset(xx + 3 * px, if (roomy) labelTop + px else top + 4 * px), tierStyle)
                 }
                 is NoteTier -> for ((ni, n) in tier.notes.withIndex()) {
                     if (n.end < v0 || n.start > tEnd) continue
@@ -519,14 +530,17 @@ internal fun DrawScope.drawTimeline(
                     drawRect(tierColor.copy(alpha = if (n.pitch == null) 0.08f else 0.25f), Offset(a, top + 3 * px), Size(b - a, g.tierH - 6 * px))
                     drawLine(c.bound.copy(alpha = 0.5f), Offset(a, top), Offset(a, bottom), px)
                     val label = mlabeler.core.format.NoteNames.format(n.pitch) + if (n.slur) " ~" else ""
-                    if (b - a > 24 * px) safeText(tc, label, Offset(a + 4 * px, top + 4 * px), tierStyle.copy(fontSize = 11.sp))
+                    if (b - a > 24 * px) {
+                        firstText = min(firstText, a + 4 * px)
+                        safeText(tc, label, Offset(a + 4 * px, if (roomy) labelTop + px else top + 4 * px), tierStyle.copy(fontSize = 11.sp))
+                    }
                 }
             }
-            // tier name
-            val name = tier.name
-            val layoutName = tc.text(name, tierStyle.copy(fontSize = 10.sp, color = c.muted), single = false)
-            drawRect(c.panel.copy(alpha = 0.85f), Offset(4 * px, bottom - layoutName.size.height - 3 * px), Size(layoutName.size.width + 6f * px, layoutName.size.height.toFloat() + 2 * px))
-            drawText(layoutName, topLeft = Offset(7 * px, bottom - layoutName.size.height - 2 * px))
+            val nameW = layoutName.size.width + 6f * px
+            if (roomy || firstText > 4 * px + nameW + 2 * px) {
+                drawRect(c.panel.copy(alpha = 0.85f), Offset(4 * px, top + px), Size(nameW, layoutName.size.height.toFloat() + px))
+                drawText(layoutName, topLeft = Offset(7 * px, top + px))
+            }
         }
     }
     if (doc.tiers.isNotEmpty()) drawLine(c.border, Offset(0f, g.tiersTop + g.tierH * doc.tiers.size), Offset(w, g.tiersTop + g.tierH * doc.tiers.size), px)
@@ -547,11 +561,21 @@ internal fun DrawScope.drawIntervalTier(
     problemIdx: Map<Int, Problem>,
     x: (Double) -> Float,
     tEnd: Double,
-) {
+    labelTop: Float = top,
+): Float {
     val px = density
     val sel = ed.selection
     val first = tier.indexAt(ed.viewStart).let { if (it < 0) 0 else it }
     val h = bottom - top
+    // the labels are centred between [labelTop] and the bottom (the tier's name may be above them)
+    val lh = bottom - labelTop
+    // where the leftmost label starts, so the tier's name can keep clear of it
+    var firstText = Float.POSITIVE_INFINITY
+    // every labelled interval a light region of the tier's colour, neighbours a little apart (UX spec C2)
+    val tierColor = c.tierColors[k % c.tierColors.size]
+    val fill = tierColor.copy(alpha = 0.07f)
+    val fillAlt = tierColor.copy(alpha = 0.10f)
+    val pauses = ed.app.settings.checks.pauses
     // a light tint by the kind of phoneme, in the theme's own lane colours
     val tint = ed.app.settings.layout.phonemeColors && (k == ed.doc?.phonemeTierIndex() || tier.name == mlabeler.core.format.SegUnits.TIER)
     val tintAlpha = if (c.dark) 0.11f else 0.09f
@@ -581,6 +605,10 @@ internal fun DrawScope.drawIntervalTier(
                 mlabeler.core.model.PhonemeKinds.Kind.Pause -> pauseTint
             }
             drawRect(col, Offset(a, top), Size(b - a, h))
+        } else if (!selected && text !in pauses && b - a >= 1.5f * px) {
+            // an interval is a region of the tier's colour; pauses stay bare (thinner than a pixel or two, far out,
+            // the fills would only add up to noise)
+            drawRect(if (i % 2 == 0) fill else fillAlt, Offset(a, top), Size(b - a, h))
         }
         // a phoneme squeezed between two boundaries that look like one line: a small mark shows it's there
         if (b - a < 5 * px && tier.durationOf(i) < 0.03 && (a + b) / 2 - lastMark > 12 * px) {
@@ -608,7 +636,9 @@ internal fun DrawScope.drawIntervalTier(
             val layout = tc.text(text, style)
             val shown = min(layout.size.width, width.toInt().coerceIn(1, 100_000))
             val tx = va + (vb - va - shown) / 2
-            drawTextCut(layout, max(va + 3 * px, tx), top + (h - layout.size.height) / 2 - 2 * px, shown)
+            val lx = max(va + 3 * px, tx)
+            if (lx < firstText) firstText = lx
+            drawTextCut(layout, lx, labelTop + (lh - layout.size.height) / 2 - 2 * px, shown)
         }
     }
     // boundaries (dense ones thinned out when zoomed far out)
@@ -625,6 +655,7 @@ internal fun DrawScope.drawIntervalTier(
         // the same tab as over the audio: the selected boundary has a form of its own, not only a colour
         if (selected && c.boundTab) drawRect(c.boundSelected, Offset(xx - 4 * px, top), Size(8 * px, 5 * px))
     }
+    return firstText
 }
 
 @Suppress("unused")
@@ -672,6 +703,26 @@ internal fun DrawScope.drawCursor(ed: EditorState, g: Geom, c: Tokens, x: (Doubl
         }
     }
     ed.playhead?.let { p -> val xx = x(p); if (xx in 0f..size.width) drawLine(c.playhead, Offset(xx, 0f), Offset(xx, g.height), 2 * px) }
+    drawHoverInterval(ed, g, c, x)
+}
+
+/**
+ * The interval under the pointer, lit a little (UX spec C2), drawn on the cursor layer before the lines: that layer
+ * follows the mouse anyway, so the picture under it is not drawn again. The pointer's height is not known here, so
+ * it is the active tier's interval.
+ */
+internal fun DrawScope.drawHoverInterval(ed: EditorState, g: Geom, c: Tokens, x: (Double) -> Float) {
+    val cur = ed.cursor ?: return
+    if (ed.mode != Mode.Labels || c.intervalHover.alpha <= 0f) return
+    val k = ed.activeTier
+    val tier = ed.doc?.tiers?.getOrNull(k) as? IntervalTier ?: return
+    val i = tier.indexAt(cur)
+    val sel = ed.selection
+    if (i < 0 || tier.texts[i].isEmpty() || sel is Selection.Interval && sel.ref.tier == k && sel.ref.index == i) return
+    val top = g.tierTop(k)
+    val a = max(x(tier.startOf(i)), 0f)
+    val b = min(x(tier.endOf(i)), size.width)
+    if (b > a && top < g.height) drawRect(c.intervalHover, Offset(a, top), Size(b - a, min(g.tierH, g.height - top)))
 }
 
 /** Marker colours follow the usual oto editor convention. */
@@ -928,6 +979,13 @@ internal fun DrawScope.drawReferences(
         val deltas = cmp.deltas
         val mism = cmp.mismatch
         clipRect(0f, top, w, bottom) {
+            // the name in the top left corner, the labels below it when there is room (as on the edited tiers)
+            val label = ed.references[ri].name + " · " + ref.name
+            val lay = tc.text(label, style.copy(fontSize = 10.sp, color = c.muted), single = false)
+            val band = lay.size.height + 2 * px
+            val roomy = g.tierH >= band + tc.text("Ag", refStyle).size.height + 2 * px
+            val labelTop = if (roomy) top + band else top
+            var firstText = Float.POSITIVE_INFINITY
             val first = ref.indexAt(ed.viewStart).let { if (it < 0) 0 else it }
             for (i in first until ref.size) {
                 if (ref.startOf(i) > tEnd) break
@@ -940,7 +998,9 @@ internal fun DrawScope.drawReferences(
                 if (t.isNotEmpty() && vb - va > 8 * px) {
                     val layout = tc.text(t, refStyle)
                     val shown = min(layout.size.width, (vb - va - 6 * px).toInt().coerceIn(1, 100_000))
-                    drawTextCut(layout, va + (vb - va - shown) / 2, top + (g.tierH - layout.size.height) / 2 - 2 * px, shown)
+                    val lx = va + (vb - va - shown) / 2
+                    if (lx < firstText) firstText = lx
+                    drawTextCut(layout, lx, labelTop + (bottom - labelTop - layout.size.height) / 2 - 2 * px, shown)
                 }
             }
             var lastX = Float.NEGATIVE_INFINITY
@@ -958,10 +1018,11 @@ internal fun DrawScope.drawReferences(
                 }
                 drawLine(col, Offset(x(t), top), Offset(x(t), bottom), 1.5f * px)
             }
-            val label = ed.references[ri].name + " · " + ref.name
-            val lay = tc.text(label, style.copy(fontSize = 10.sp, color = c.muted), single = false)
-            drawRect(c.bg.copy(alpha = 0.85f), Offset(4 * px, bottom - lay.size.height - 3 * px), Size(lay.size.width + 6 * px, lay.size.height + 2 * px))
-            drawText(lay, topLeft = Offset(7 * px, bottom - lay.size.height - 2 * px))
+            val nameW = lay.size.width + 6f * px
+            if (roomy || firstText > 4 * px + nameW + 2 * px) {
+                drawRect(c.bg.copy(alpha = 0.85f), Offset(4 * px, top + px), Size(nameW, lay.size.height + px.toFloat()))
+                drawText(lay, topLeft = Offset(7 * px, top + px))
+            }
         }
     }
 }
