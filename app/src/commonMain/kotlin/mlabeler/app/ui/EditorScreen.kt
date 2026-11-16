@@ -58,6 +58,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -74,6 +75,15 @@ import mlabeler.app.theme.T
 import mlabeler.core.io.Paths
 
 enum class WidthClass { Compact, Medium, Expanded }
+
+/**
+ * Where the editor's room went, for the layout tests (UX spec C5): the size of the timeline and the scroll of the
+ * toolbar (a max value above 0 means its buttons don't fit). Plain fields written after layout; nothing observes them.
+ */
+internal object EditorProbe {
+    var timeline: androidx.compose.ui.unit.IntSize = androidx.compose.ui.unit.IntSize.Zero
+    var toolbar: androidx.compose.foundation.ScrollState? = null
+}
 
 fun widthClass(width: Dp) = when {
     width < 700.dp -> WidthClass.Compact
@@ -235,7 +245,7 @@ private fun EditorBody(app: AppState, ed: EditorState) {
     Column(Modifier.fillMaxSize()) {
     if (ed.mode != Mode.Oto) ModelResultsBar(ed) else if (app.settings.layout.otoHeader) OtoHeader(ed)
     // a recording dropped on the picture opens (its folder too, when it is from elsewhere)
-    Box(Modifier.weight(1f).fillMaxWidth().fileDrop({ dropHover = it }) { app.openDropped(it) }) {
+    Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { EditorProbe.timeline = it }.fileDrop({ dropHover = it }) { app.openDropped(it) }) {
         when {
             ed.loadError != null -> EmptyNote(ed.loadError ?: "")
             ed.item == null -> EmptyNote(if (ed.items.isEmpty()) S.noFiles() else "")
@@ -284,7 +294,9 @@ private fun TopBar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetail
             )
         }
         Spacer(Modifier.width(6.dp))
-        ScrollRow(Modifier.weight(1f).padding(vertical = 1.dp), horizontalArrangement = Arrangement.End) {
+        val toolsScroll = rememberScrollState()
+        androidx.compose.runtime.SideEffect { EditorProbe.toolbar = toolsScroll }
+        ScrollRow(Modifier.weight(1f).padding(vertical = 1.dp), toolsScroll, horizontalArrangement = Arrangement.End) {
             ToolbarGroupsRow(app, ed)
         }
         Sep()
@@ -393,9 +405,11 @@ private fun CompactMenu(app: AppState, ed: EditorState, onDetails: () -> Unit) {
 @Composable
 private fun CompactToolbar(app: AppState, ed: EditorState, onDetails: () -> Unit) {
     val c = T.c
+    val scroll = rememberScrollState()
+    androidx.compose.runtime.SideEffect { EditorProbe.toolbar = scroll }
     Row(
         Modifier.fillMaxWidth().background(c.panel).windowInsetsPadding(mlabeler.app.ui.screenInsets())
-            .horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp),
+            .horizontalScroll(scroll).padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
