@@ -317,10 +317,6 @@ private fun RightZone(
             ScaleTool(app, s.scale, labels, big)
         }
         BarDivider()
-        if (wc == WidthClass.Expanded) {
-            EnvironmentButton(app)
-            Spacer(Modifier.width(4.dp))
-        }
         BarBtn(BarAction("settings", Icons.settings, ToolLabels.more, S.settings(), Commands.settings.keyLabel) { app.showSettings = true }, labels = false, big = false)
         if (!s.menuBar || Platform.isMobile) MenuButton(app, ed)
         if (wc == WidthClass.Medium) {
