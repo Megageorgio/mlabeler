@@ -281,8 +281,8 @@ internal fun DrawScope.drawTimeline(
         }
         t += minor
     }
-    // overview of the whole file at the bottom of the ruler
-    if (dur > 0) {
+    // overview of the whole file at the bottom of the ruler; the minimap shows the same, so only one of them (C5)
+    if (dur > 0 && !ed.app.settings.layout.minimap) {
         val ox0 = (v0 / dur * w).toFloat().coerceIn(0f, w)
         val ox1 = ((v0 + w / pps) / dur * w).toFloat().coerceIn(0f, w)
         drawRect(c.accent.copy(alpha = 0.55f), Offset(ox0, g.ruler - 2 * px), Size(max(2 * px, ox1 - ox0), 2 * px))
