@@ -419,22 +419,46 @@ private fun CompactToolbar(app: AppState, ed: EditorState, onDetails: () -> Unit
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         val big = 48.dp
+        val bound = ed.selection is mlabeler.app.state.Selection.Bound
+        // seven buttons for the thumb (UX spec E1); the rest of what this bar had is under "More"
         IconBtn(if (ed.playing) Icons.stop else Icons.play, if (ed.playing) S.stop() else S.play(), size = big) { ed.togglePlay() }
-        IconBtn(Icons.left, S.prevInterval(), size = big) { ed.stepInterval(-1) }
-        IconBtn(Icons.right, S.nextInterval(), size = big) { ed.stepInterval(1) }
-        IconBtn(Icons.nudgeLeft, S.nudgeLeft(), size = big, enabled = ed.selection is mlabeler.app.state.Selection.Bound) { ed.nudge(-1) }
-        IconBtn(Icons.nudgeRight, S.nudgeRight(), size = big, enabled = ed.selection is mlabeler.app.state.Selection.Bound) { ed.nudge(1) }
+        IconBtn(Icons.nudgeLeft, S.nudgeLeft(), size = big, enabled = bound) { ed.nudge(-1) }
+        IconBtn(Icons.nudgeRight, S.nudgeRight(), size = big, enabled = bound) { ed.nudge(1) }
         if (ed.mode == Mode.Oto) {
             IconBtn(Icons.up, Commands.prevEntry.title(), size = big) { ed.oto.step(-1) }
             IconBtn(Icons.down, Commands.nextEntry.title(), size = big) { ed.oto.step(1) }
             IconBtn(Icons.plus, Commands.otoAdd.title(), size = big) { ed.oto.add() }
         } else {
             IconBtn(Icons.split, S.split(), size = big) { ed.splitAt() }
-            IconBtn(Icons.merge, S.merge(), size = big) { ed.mergeSelected() }
+            IconBtn(Icons.trash, Commands.delete.title(), size = big, enabled = Commands.delete.enabled(ed)) { Commands.delete.run(ed, app) }
+            IconBtn(Icons.edit, S.rename(), size = big, enabled = ed.selectedInterval() != null) { onDetails() }
         }
-        IconBtn(Icons.edit, S.rename(), size = big, enabled = ed.selectedInterval() != null) { onDetails() }
-        IconBtn(Icons.ripple, S.ripple(), size = big, active = app.settings.edit.ripple) { Commands.ripple.run(ed, app) }
         IconBtn(Icons.check, S.toggleDone(), size = big, active = ed.item?.let { ed.marks(it).done } == true) { Commands.done.run(ed, app) }
+        CompactMore(app, ed, big, onDetails)
+    }
+}
+
+/** The bottom bar's "More": the other actions it used to show, built only while open. */
+@Composable
+private fun CompactMore(app: AppState, ed: EditorState, size: Dp, onDetails: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    if (open) MenuCatcher({ open = false })
+    Box {
+        IconBtn(Icons.more, S.more(), size = size) { open = true }
+        MenuPopup(open) {
+            val s = app.settings
+            MenuItems(buildList {
+                add(MItem(S.prevInterval()) { ed.stepInterval(-1) })
+                add(MItem(S.nextInterval()) { ed.stepInterval(1) })
+                add(MSep)
+                if (ed.mode == Mode.Oto) {
+                    add(MItem(Commands.otoDelete.title(), enabled = ed.oto.current() != null) { Commands.otoDelete.run(ed, app) })
+                    add(MItem(S.rename(), enabled = ed.selectedInterval() != null) { onDetails() })
+                } else add(MItem(S.merge()) { ed.mergeSelected() })
+                add(MItem(S.ripple(), checked = s.edit.ripple) { Commands.ripple.run(ed, app) })
+                if (ed.mode != Mode.Oto) add(MItem(S.linked(), checked = s.edit.linked) { Commands.linked.run(ed, app) })
+            }) { open = false }
+        }
     }
 }
 
