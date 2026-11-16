@@ -27,4 +27,38 @@ class HelpGuideTest {
         assertTrue(lines.none { it.isBlank() })
         assertTrue(lines.none { "Ctrl" in it }, lines.toString())
     }
+
+    @Test fun gesturesSetToTheSameActionShareOnePhrase() {
+        // the mouse defaults before UX B1: a click and a double click on a label both rename
+        val same = HelpGuide.lines(MouseSettings(tierClick = MouseActions.RENAME, tierDouble = MouseActions.RENAME), touch = false)[0]
+        assertEquals(1, Regex(Regex.escape(mlabeler.app.ui.MouseTitles.action(MouseActions.RENAME).lowercase())).findAll(same).count(), same)
+        assertTrue(" — " in same, same)
+
+        val differ = HelpGuide.lines(MouseSettings(tierClick = MouseActions.SELECT, tierDouble = MouseActions.RENAME), touch = false)[0]
+        assertTrue(" · " in differ, differ)
+    }
+
+    @Test fun aGestureSetToNothingIsLeftOut() {
+        val line = HelpGuide.lines(MouseSettings(tierClick = MouseActions.SELECT, tierDouble = MouseActions.NONE), touch = false)[0]
+        assertFalse(" · " in line, line)
+        assertFalse(mlabeler.app.ui.MouseTitles.action(MouseActions.NONE).lowercase() in line, line)
+        // every gesture of a place set to nothing: the line says so instead of being empty
+        val none = HelpGuide.lines(MouseSettings(tierClick = MouseActions.NONE, tierDouble = MouseActions.NONE), touch = false)[0]
+        assertTrue(mlabeler.app.ui.MouseTitles.action(MouseActions.NONE).lowercase() in none, none)
+    }
+
+    /** "play-span" arrives with the interaction worker (UX B1): the guide must word it in both languages. */
+    @Test fun playingBetweenTheNearestBoundariesIsWordedInBothLanguages() {
+        val was = mlabeler.app.i18n.Lang.current
+        try {
+            for ((code, word) in listOf("en" to "boundaries", "ru" to "границами")) {
+                mlabeler.app.i18n.Lang.current = code
+                val line = HelpGuide.lines(MouseSettings(audioRight = "play-span"), touch = false)[1]
+                assertTrue(word in line, "$code: $line")
+                assertFalse("play-span" in line, "$code: $line")
+            }
+        } finally {
+            mlabeler.app.i18n.Lang.current = was
+        }
+    }
 }

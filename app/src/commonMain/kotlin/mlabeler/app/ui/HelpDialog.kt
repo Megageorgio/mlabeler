@@ -376,14 +376,32 @@ object HelpGuide {
     // a key that is a punctuation mark is quoted, or "; , and ." would read as a typo
     private fun key(id: String) = fillKeys("{$id}").let { k -> if (k.length == 1 && !k[0].isLetterOrDigit()) "\"$k\"" else k }
 
+    private val andT = L("and", "и")
+    // shorter than its name in the mouse settings, which explains the oto case too
+    private val playSpan = L("play between the nearest boundaries", "проиграть между ближайшими границами")
+
+    private fun actionName(id: String): String = when (id) {
+        "play-span" -> playSpan()
+        else -> MouseTitles.action(id).replaceFirstChar { it.lowercase() }
+    }
+
+    /**
+     * "Place: click — select · double click — rename". Gestures set to the same action share one phrase
+     * ("click and double click — rename"); those set to do nothing are left out.
+     */
+    internal fun gestures(place: String, vararg g: Pair<String, String>): String {
+        val used = g.filter { it.second != mlabeler.app.state.MouseActions.NONE }
+        if (used.isEmpty()) return place + ": " + actionName(mlabeler.app.state.MouseActions.NONE)
+        val byAction = used.groupBy({ it.second }, { it.first.lowercase() })
+        return place + ": " + byAction.entries.joinToString(" · ") { (action, names) -> names.joinToString(" " + andT() + " ") + " — " + actionName(action) }
+    }
+
     /** The five lines: for a mouse, what its clicks are set to do; for touch, the gestures. */
     fun lines(mouse: mlabeler.app.state.MouseSettings, touch: Boolean): List<String> = if (touch) listOf(
         touchMove(), touchTap(), touchButtons(), touchFiles(), touchSave(),
     ) else listOf(
-        MouseTitles.onLabels() + ": " + MouseTitles.click().lowercase() + " — " + MouseTitles.action(mouse.tierClick).lowercase() +
-            " · " + MouseTitles.double().lowercase() + " — " + MouseTitles.action(mouse.tierDouble).lowercase(),
-        MouseTitles.onAudio() + ": " + MouseTitles.click().lowercase() + " — " + MouseTitles.action(mouse.audioClick).lowercase() +
-            " · " + MouseTitles.right().lowercase() + " — " + MouseTitles.action(mouse.audioRight).lowercase(),
+        gestures(MouseTitles.onLabels(), MouseTitles.click() to mouse.tierClick, MouseTitles.double() to mouse.tierDouble),
+        gestures(MouseTitles.onAudio(), MouseTitles.click() to mouse.audioClick, MouseTitles.right() to mouse.audioRight),
         drag.format(key("nudge-left"), key("nudge-right")),
         keys.format(key("play"), key("split"), key("delete")),
         (if (mouse.wheel == "phonemes") wheelPhonemes else wheelTime).format(key("next-file"), key("prev-file")),
