@@ -1,17 +1,23 @@
 package mlabeler.app.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -78,7 +84,7 @@ fun MiniMap(ed: EditorState) {
         1 -> PointerIcon.Hand
         else -> PointerIcon.Default
     }
-    Canvas(
+    Box(
         Modifier.fillMaxWidth().height(if (mlabeler.app.Platform.isMobile) 30.dp else 24.dp)
             .pointerHoverIcon(icon)
             .pointerInput(audio) {
@@ -133,52 +139,78 @@ fun MiniMap(ed: EditorState) {
                 }
             },
     ) {
-        val w = size.width
-        val h = size.height
-        drawRect(c.laneBg)
-        // loudness, mirrored around the middle
-        val mid = h / 2
-        val wave = c.wave.copy(alpha = 0.5f)
-        for (x in 0 until w.toInt()) {
-            val v = env[(x * cols / w).toInt().coerceIn(0, cols - 1)]
-            val a = v * h * 0.38f
-            if (a > 0.3f) drawRect(wave, Offset(x.toFloat(), mid - a), Size(1f, 2 * a))
-        }
-        // what the phoneme lane names, along the bottom edge
-        val d = ed.doc
-        val ph = d?.tiers?.getOrNull(d.phonemeTierIndex()) as? IntervalTier
-        if (ph != null) for (i in 0 until ph.size) {
-            if (ph.texts[i].isEmpty()) continue
-            val a = (ph.startOf(i) / dur * w).toFloat()
-            val b = (ph.endOf(i) / dur * w).toFloat()
-            drawRect(c.accent.copy(alpha = 0.5f), Offset(a, h - 2.dp.toPx()), Size(max(1f, b - a), 2.dp.toPx()))
-        }
-        // problems as small marks at the top
-        for (p in ed.problems) {
-            val t = (d?.tiers?.getOrNull(p.ref.tier) as? IntervalTier)?.let { it.startOf(p.ref.index.coerceIn(0, it.size - 1)) } ?: continue
-            val x = (t / dur * w).toFloat()
-            drawRect(if (p.severity == mlabeler.core.check.Severity.Error) c.danger else c.warn, Offset(x, 0f), Size(max(1f, 1.5f * density), 3.dp.toPx()))
-        }
-        // the part on screen stays bright, the rest is dimmed
-        val (vs, ve) = spanPx(w)
-        val dim = c.bg.copy(alpha = if (c.dark) 0.55f else 0.45f)
-        if (vs > 0f) drawRect(dim, Offset(0f, 0f), Size(vs, h))
-        if (ve < w) drawRect(dim, Offset(ve, 0f), Size(w - ve, h))
-        val hot = active != 0 || over in 1..3
-        val r = CornerRadius(if (c.square) 0f else 3.dp.toPx())
-        drawRoundRect(c.text.copy(alpha = if (hot) 0.45f else 0.25f), Offset(vs + 0.5f, 0.5f), Size(ve - vs - 1f, h - 1f), r, style = Stroke(1f * density))
-        // grips on the edges while the pointer is near
-        if (hot && ve - vs > 14.dp.toPx()) {
-            val gh = h * 0.45f
-            val gw = 2.dp.toPx()
-            for ((x, side) in listOf(vs to 2, ve to 3)) {
-                val strong = active == side || (active == 0 && over == side)
-                drawRoundRect(if (strong) c.accent else c.text.copy(alpha = 0.5f), Offset(x - gw / 2 + (if (side == 2) 2f else -2f) * density, mid - gh / 2),
-                    Size(gw, gh), CornerRadius(if (c.square) 0f else gw / 2))
+        // three layers, each drawn on its own (UX spec A9): the picture of the recording, made again only when its
+        // size, the committed labels or the problems change; the window on the view; the playhead, the only thing
+        // that moves 60 times a second while playing
+        Spacer(Modifier.matchParentSize().graphicsLayer().drawWithCache {
+            val w = size.width
+            val h = size.height
+            val mid = h / 2
+            // loudness, mirrored around the middle, one column per pixel
+            val wavePath = Path()
+            for (x in 0 until w.toInt()) {
+                val v = env[(x * cols / w).toInt().coerceIn(0, cols - 1)]
+                val a = v * h * 0.38f
+                if (a > 0.3f) wavePath.addRect(Rect(x.toFloat(), mid - a, x + 1f, mid + a))
             }
-        }
+            // what the phoneme lane names, along the bottom edge (the labels as committed: a drag shows on release)
+            val d = ed.settledDoc
+            val ph = d?.tiers?.getOrNull(d.phonemeTierIndex()) as? IntervalTier
+            val bar = 2.dp.toPx()
+            val phPath = Path()
+            if (ph != null) for (i in 0 until ph.size) {
+                if (ph.texts[i].isEmpty()) continue
+                val a = (ph.startOf(i) / dur * w).toFloat()
+                val b = (ph.endOf(i) / dur * w).toFloat()
+                phPath.addRect(Rect(a, h - bar, a + max(1f, b - a), h))
+            }
+            // problems as small marks at the top
+            val errors = Path()
+            val warnings = Path()
+            val markW = max(1f, 1.5f * density)
+            val markH = 3.dp.toPx()
+            for (p in ed.problems) {
+                val t = (d?.tiers?.getOrNull(p.ref.tier) as? IntervalTier)?.let { it.startOf(p.ref.index.coerceIn(0, it.size - 1)) } ?: continue
+                val x = (t / dur * w).toFloat()
+                (if (p.severity == mlabeler.core.check.Severity.Error) errors else warnings).addRect(Rect(x, 0f, x + markW, markH))
+            }
+            val wave = c.wave.copy(alpha = 0.5f)
+            val phColor = c.accent.copy(alpha = 0.5f)
+            onDrawBehind {
+                drawRect(c.laneBg)
+                drawPath(wavePath, wave)
+                drawPath(phPath, phColor)
+                drawPath(warnings, c.warn)
+                drawPath(errors, c.danger)
+            }
+        })
+        Spacer(Modifier.matchParentSize().graphicsLayer().drawBehind {
+            val w = size.width
+            val h = size.height
+            val mid = h / 2
+            // the part on screen stays bright, the rest is dimmed
+            val (vs, ve) = spanPx(w)
+            val dim = c.bg.copy(alpha = if (c.dark) 0.55f else 0.45f)
+            if (vs > 0f) drawRect(dim, Offset(0f, 0f), Size(vs, h))
+            if (ve < w) drawRect(dim, Offset(ve, 0f), Size(w - ve, h))
+            val hot = active != 0 || over in 1..3
+            val r = CornerRadius(if (c.square) 0f else 3.dp.toPx())
+            drawRoundRect(c.text.copy(alpha = if (hot) 0.45f else 0.25f), Offset(vs + 0.5f, 0.5f), Size(ve - vs - 1f, h - 1f), r, style = Stroke(1f * density))
+            // grips on the edges while the pointer is near
+            if (hot && ve - vs > 14.dp.toPx()) {
+                val gh = h * 0.45f
+                val gw = 2.dp.toPx()
+                for ((x, side) in listOf(vs to 2, ve to 3)) {
+                    val strong = active == side || (active == 0 && over == side)
+                    drawRoundRect(if (strong) c.accent else c.text.copy(alpha = 0.5f), Offset(x - gw / 2 + (if (side == 2) 2f else -2f) * density, mid - gh / 2),
+                        Size(gw, gh), CornerRadius(if (c.square) 0f else gw / 2))
+                }
+            }
+        })
         // the playhead
-        ed.playhead?.let { t -> val x = (t / dur * w).toFloat(); drawRect(c.playhead, Offset(x, 0f), Size(max(1f, density), h)) }
+        Spacer(Modifier.matchParentSize().graphicsLayer().drawBehind {
+            ed.playhead?.let { t -> val x = (t / dur * size.width).toFloat(); drawRect(c.playhead, Offset(x, 0f), Size(max(1f, density), size.height)) }
+        })
     }
 }
 

@@ -81,8 +81,12 @@ fun EntriesPanel(ed: EditorState, modifier: Modifier = Modifier, onOpened: () ->
     var picked by remember(ed.index) { mutableStateOf(emptySet<Int>()) }
     var newText by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<String?>(null) }
-    val doc = ed.doc
-    val current: List<Entry> = remember(doc, ed.index, ed.activeTier) {
+    Recompositions.hit("EntriesPanel")
+    // the committed labels: dragging a boundary leaves the list as it is until the boundary is let go (UX spec A3)
+    val doc = ed.settledDoc
+    val version = ed.docVersion
+    // built again when the labels are committed (docVersion), the file or the tier changes, not on every drag move
+    val current: List<Entry> = remember(version, doc, ed.index, ed.activeTier) {
         val t = doc?.tiers?.getOrNull(ed.activeTier) as? IntervalTier ?: return@remember emptyList()
         (0 until t.size).map { Entry(ed.index, ed.item?.id ?: "", t.name, it, t.texts[it], t.startOf(it), t.endOf(it)) }
     }
