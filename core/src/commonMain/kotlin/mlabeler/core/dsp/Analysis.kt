@@ -70,9 +70,20 @@ class Peaks private constructor(val sampleRate: Int, val length: Int, val base: 
 
     /** Min and max of samples in [from, to). */
     fun range(samples: FloatArray, from: Int, to: Int): Pair<Float, Float> {
+        val lo = FloatArray(1)
+        val hi = FloatArray(1)
+        rangeInto(samples, from, to, lo, hi, 0)
+        return lo[0] to hi[0]
+    }
+
+    /**
+     * Min and max of samples in [from, to) written to [mins] and [maxs] at [at] (0 and 0 for an empty range).
+     * Allocates nothing: the waveform asks this for every pixel column of every picture it draws.
+     */
+    fun rangeInto(samples: FloatArray, from: Int, to: Int, mins: FloatArray, maxs: FloatArray, at: Int) {
         val a = from.coerceIn(0, length)
         val b = to.coerceIn(0, length)
-        if (b <= a) return 0f to 0f
+        if (b <= a) { mins[at] = 0f; maxs[at] = 0f; return }
         val span = b - a
         // pick the coarsest level whose bucket is at most a quarter of the span
         var level = -1
@@ -81,27 +92,28 @@ class Peaks private constructor(val sampleRate: Int, val length: Int, val base: 
             level++
             bucket *= 4
         }
+        var lo = Float.MAX_VALUE
+        var hi = -Float.MAX_VALUE
         if (level < 0 || span < base * 2) {
-            var lo = Float.MAX_VALUE
-            var hi = -Float.MAX_VALUE
             for (i in a until b) {
                 val v = samples[i]
                 if (v < lo) lo = v
                 if (v > hi) hi = v
             }
-            return lo to hi
+        } else {
+            bucket /= 4
+            val lv = levels[level]
+            val lmins = lv.first
+            val lmaxs = lv.second
+            val first = a / bucket
+            val last = min((b - 1) / bucket, lmins.size - 1)
+            for (i in first..last) {
+                if (lmins[i] < lo) lo = lmins[i]
+                if (lmaxs[i] > hi) hi = lmaxs[i]
+            }
         }
-        bucket /= 4
-        val (mins, maxs) = levels[level]
-        val first = a / bucket
-        val last = min((b - 1) / bucket, mins.size - 1)
-        var lo = Float.MAX_VALUE
-        var hi = -Float.MAX_VALUE
-        for (i in first..last) {
-            if (mins[i] < lo) lo = mins[i]
-            if (maxs[i] > hi) hi = maxs[i]
-        }
-        return lo to hi
+        mins[at] = lo
+        maxs[at] = hi
     }
 
     companion object {
