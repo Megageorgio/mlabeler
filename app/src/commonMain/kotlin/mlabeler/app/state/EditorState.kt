@@ -2037,6 +2037,7 @@ class EditorState(
     }
 
     fun endDrag(bound: BoundRef? = null) {
+        endPreview()
         val d = dragDoc
         dragBase = null
         if (d != null) commit(d) else dragDoc = null
@@ -2046,6 +2047,7 @@ class EditorState(
 
     /** A boundary was pressed but not moved. */
     fun cancelDrag(bound: BoundRef? = null) {
+        endPreview()
         dragBase = null
         dragDoc = null
         if (bound != null && settings.edit.selectAfterDrag) boundOwnerInterval(bound)?.let { selectInterval(it, reveal = false) }
@@ -2746,6 +2748,7 @@ class EditorState(
         onPlay?.invoke(from, to)
         finishEditing()
         stop()
+        previewing = false
         lastPlay = Triple(keepRange ?: from, to, loop)
         lastPlayFollowsSettings = speed == settings.edit.speed.toDouble()
         val sr = a.sampleRate
@@ -2848,15 +2851,52 @@ class EditorState(
         app.update { it.copy(edit = it.edit.copy(speed = next)) }
     }
 
-    private var lastPreview = 0L
+    private val previewMark = kotlin.time.TimeSource.Monotonic.markNow()
+    /** Tests: the clock of the drag preview (ms), and what it plays (seconds) and when it stops. */
+    internal var previewClock: () -> Long = { previewMark.elapsedNow().inWholeMilliseconds }
+    internal var onPreview: ((Double, Double) -> Unit)? = null
+    internal var onPreviewStop: (() -> Unit)? = null
+    private var lastPreview = Long.MIN_VALUE / 2
+    private var previewTime = Double.NaN
+    /** A piece played by [previewAt] may still sound (nothing else was played since). */
+    internal var previewing = false
+        private set
 
-    /** Short sound around [time] while dragging, at most every 80 ms. */
+    /**
+     * While a boundary or marker is dragged (Settings: play while dragging): a short piece around [time] whenever
+     * it has moved 2 ms or more, at most every 40 ms (UX spec B5). The line kept open by [AudioOut] replaces the
+     * previous piece with a short fade, so pieces in a row neither click nor wait for a device; no playhead follows
+     * them, so the drag still redraws only the timeline.
+     */
     fun previewAt(time: Double) {
         if (!settings.edit.playOnDrag) return
-        val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
-        if (now - lastPreview < 80) return
+        val a = audio ?: return
+        if (!previewTime.isNaN() && kotlin.math.abs(time - previewTime) < PREVIEW_STEP) return
+        val now = previewClock()
+        if (now - lastPreview < PREVIEW_GAP_MS) return
         lastPreview = now
-        play(time - 0.03, time + 0.03, loop = false, speed = 1.0)
+        previewTime = time
+        if (playing) stop()
+        val sr = a.sampleRate
+        val s = ((time - PREVIEW_HALF) * sr).toInt().coerceIn(0, a.samples.size)
+        val e = ((time + PREVIEW_HALF) * sr).toInt().coerceIn(s, a.samples.size)
+        if (e - s < 16) return
+        onPreview?.invoke(s.toDouble() / sr, e.toDouble() / sr)
+        // a quieter copy of these few ms costs nothing on this thread (unlike a whole part, see [play])
+        val vol = settings.edit.volume.coerceIn(0f, 1f)
+        val ok = if (vol < 0.995f) runCatching { player.play(Audio(sr, FloatArray(e - s) { a.samples[s + it] * vol }), 0, e - s, false) }
+            else runCatching { player.play(a, s, e, false) }
+        if (ok.isSuccess) previewing = true
+    }
+
+    /** The drag is over: a piece still sounding stops, and the next drag is heard from its first move. */
+    fun endPreview() {
+        previewTime = Double.NaN
+        lastPreview = Long.MIN_VALUE / 2
+        if (!previewing) return
+        previewing = false
+        if (!playing) player.stop()
+        onPreviewStop?.invoke()
     }
 
     fun stop() {
@@ -2868,6 +2908,11 @@ class EditorState(
 }
 
 private val reviewNothing = L("Nothing to look at in this file", "В этом файле нечего проверять")
+
+/** The drag preview: half its length (s), the least time between pieces (ms), the least move that is heard (s). */
+private const val PREVIEW_HALF = 0.025
+private const val PREVIEW_GAP_MS = 40L
+private const val PREVIEW_STEP = 0.002
 private val reviewEnd = L("That was the last of {0} places in this file; PgDn opens the next file", "Это было последнее из {0} мест в этом файле; PgDn — следующий файл")
 private val reviewPos = L("Place {0} of {1}", "Место {0} из {1}")
 

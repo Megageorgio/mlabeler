@@ -135,8 +135,8 @@ data class EditSettings(
     val otoAfterEdit: String = "none",
     /** Only after this marker ([mlabeler.core.format.OtoMarker] name); empty = any. */
     val otoAfterMarker: String = "",
-    /** Play a short piece around a boundary while it is dragged. */
-    val playOnDrag: Boolean = false,
+    /** Play a short piece around a boundary while it is dragged (40 ms apart at most, see EditorState.previewAt). */
+    val playOnDrag: Boolean = true,
     /** Which phoneme a boundary "belongs" to: "end" = the one that ends at it, "start" = the one that starts at it.
      *  Deleting a selected boundary removes that phoneme; Space plays it. */
     val boundaryOwner: String = "end",

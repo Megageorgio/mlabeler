@@ -930,6 +930,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             while (true) {
                                 val ev = awaitPointerEvent()
                                 val chg = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!chg.pressed) ed.endPreview()
                                 if (!chg.pressed) break
                                 if (!moved && !pastDragSlop(chg.position)) continue
                                 if (chg.positionChange() != Offset.Zero) {
