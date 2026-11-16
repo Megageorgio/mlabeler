@@ -130,6 +130,8 @@ object MenuTitles {
     val soundTools = L("Sound", "Звук")
     val datasetTools = L("Checking the dataset", "Проверка датасета")
     val pluginsMenu = L("Plugins", "Плагины")
+    val quickLanguage = L("Language of quick labelling", "Язык быстрой разметки")
+    val quickPhonemes = L("Place the phonemes already there (only their boundaries are found)", "Расставлять уже записанные фонемы (ищутся только границы)")
 }
 
 /** The whole menu tree; the same on the menu bar, behind the ☰ button and on phones. */
@@ -297,7 +299,17 @@ fun menus(app: AppState, ed: EditorState): List<Pair<String, List<MenuEntry>>> {
     }
     val tools = buildList {
         if (oto) add(item(Commands.autoOto, ed, app)) else {
-            add(item(Commands.autolabel, ed, app)); add(item(Commands.quickLabel, ed, app)); add(item(Commands.compareModels, ed, app)); add(item(Commands.refine, ed, app))
+            add(item(Commands.autolabel, ed, app)); add(item(Commands.quickLabel, ed, app))
+            // the language of quick labelling: also on the toolbar's quick group, which a toolbar may not show
+            val lang = mlabeler.app.state.QuickLabel.language(s)
+            val use = s.quick.usePhonemes
+            add(MSub(MenuTitles.quickLanguage(), buildList {
+                add(toggle(MenuTitles.quickPhonemes(), use) { it.copy(quick = it.quick.copy(usePhonemes = !use)) })
+                add(MSep)
+                for ((code, name) in mlabeler.app.state.QuickLabel.languages())
+                    add(toggle("$name  ·  $code", code == lang) { it.copy(quick = it.quick.copy(language = code)) })
+            }))
+            add(item(Commands.compareModels, ed, app)); add(item(Commands.refine, ed, app))
             add(MSub(MenuTitles.words(), listOf(item(Commands.g2p, ed, app), item(Commands.modelWords, ed, app))))
         }
         add(MSub(MenuTitles.soundTools(), buildList {
