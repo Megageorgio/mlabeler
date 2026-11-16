@@ -115,6 +115,11 @@ fun EditorScreen(app: AppState, ed: EditorState) {
         ed.requestFocus = { runCatching { focus.requestFocus() } }
         focus.requestFocus()
     }
+    // playback and glides of the view move once per frame of this window (UX spec A9/A10)
+    LaunchedEffect(ed) {
+        ed.frameClock = coroutineContext[androidx.compose.runtime.MonotonicFrameClock]
+        try { kotlinx.coroutines.awaitCancellation() } finally { ed.frameClock = null }
+    }
     BoxWithConstraints(
         Modifier.fillMaxSize().themeBackground()
             .windowInsetsPadding(mlabeler.app.ui.screenInsets())

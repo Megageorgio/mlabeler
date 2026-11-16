@@ -56,6 +56,7 @@ object StatusItems {
 
 @Composable
 fun StatusBar(app: AppState, ed: EditorState) {
+    Recompositions.hit("StatusBar")
     val c = T.c
     val st = app.settings.status
     Row(
@@ -71,6 +72,7 @@ fun StatusBar(app: AppState, ed: EditorState) {
 
 @Composable
 private fun StatusItem(app: AppState, ed: EditorState, id: String, st: StatusSettings) {
+    Recompositions.hit("StatusBar.items")
     val c = T.c
     when (id) {
         "cursor" -> {
@@ -79,7 +81,8 @@ private fun StatusItem(app: AppState, ed: EditorState, id: String, st: StatusSet
         }
         "range" -> ed.range?.let { (a, b) -> StatusText("${formatTime(a)} – ${formatTime(b)}  (${formatMs(b - a)})") }
         "entry" -> if (ed.mode == Mode.Labels) {
-            val doc = ed.doc
+            // the committed labels: a drag doesn't change how many phonemes there are (UX spec A3)
+            val doc = ed.settledDoc
             val sel = (ed.selection as? Selection.Interval)?.ref
             val k = sel?.tier ?: ed.guideTier
             val tier = doc?.tiers?.getOrNull(k) as? IntervalTier
@@ -104,7 +107,7 @@ private fun StatusItem(app: AppState, ed: EditorState, id: String, st: StatusSet
             StatusText(StatusItems.doneT() + " $n / ${ed.items.size}" + if (st.percent) " (${n * 100 / ed.items.size}%)" else "")
         }
         "phoneme" -> (ed.selection as? Selection.Interval)?.ref?.let { r ->
-            (ed.doc?.tiers?.getOrNull(r.tier) as? IntervalTier)?.takeIf { r.index < it.size }?.let { t ->
+            (ed.settledDoc?.tiers?.getOrNull(r.tier) as? IntervalTier)?.takeIf { r.index < it.size }?.let { t ->
                 StatusText("${t.texts[r.index].ifEmpty { "∅" }} · ${formatMs(t.durationOf(r.index))}")
             }
         }

@@ -269,9 +269,11 @@ private val queueFill = L("Spread over the selection", "Расставить п�
 @Composable
 fun Inspector(ed: EditorState, modifier: Modifier = Modifier) {
     if (ed.mode == mlabeler.app.state.Mode.Oto) return OtoInspector(ed, modifier)
+    Recompositions.hit("Inspector")
     val c = T.c
     val item = ed.item
-    val doc = ed.doc
+    // the labels as last committed: a boundary being dragged changes only the timeline until it is let go (UX spec A3)
+    val doc = ed.settledDoc
     val sel = ed.selection
     Column(modifier.background(c.panel).scrollWithHint().padding(horizontal = 14.dp, vertical = 4.dp)) {
         for (id in inspectorOrder(ed.app.settings.layout.inspectorOrder)) when (id) {
@@ -326,7 +328,7 @@ fun Inspector(ed: EditorState, modifier: Modifier = Modifier) {
                         })
                         Text("  ms", color = c.muted, fontSize = 13.sp)
                     }
-                    KeyValue(S.time(), formatTime(time))
+                    LiveBoundTime(ed, sel.ref, time)
                     val linked = Edits.linkedBounds(doc, sel.ref)
                     if (linked.isNotEmpty()) KeyValue(S.linked(), linked.joinToString { doc.tiers[it.tier].name })
                 }
@@ -423,8 +425,19 @@ fun Inspector(ed: EditorState, modifier: Modifier = Modifier) {
     }
 }
 
-/** Sections of the details panel, in their default order. */
-val INSPECTOR_SECTIONS = listOf("file", "selection", "queue", "notes", "tiers", "compare", "problems")
+/**
+ * Counts how often each panel's body is composed. Off unless [enabled] (tests and the performance indicator of
+ * UX spec A11 turn it on), so it costs one boolean read per composition otherwise.
+ */
+object Recompositions {
+    var enabled = false
+    private val counts = mutableMapOf<String, Int>()
+    fun hit(name: String) { if (enabled) counts[name] = (counts[name] ?: 0) + 1 }
+    fun count(name: String): Int = counts[name] ?: 0
+    fun reset() = counts.clear()
+}
+
+/** Sections of the details panel, in their default order. */val INSPECTOR_SECTIONS = listOf("file", "selection", "queue", "notes", "tiers", "compare", "problems")
 
 /** The user's order with sections it lacks (new ones) added at their default place. */
 fun inspectorOrder(saved: List<String>): List<String> {
@@ -479,6 +492,17 @@ private val sectionDown = mlabeler.app.i18n.L("Move down", "Ниже")
 private fun formatMsField(seconds: Double): String {
     val v = kotlin.math.round(seconds * 1000 * 10) / 10.0
     return if (v == kotlin.math.floor(v)) v.toLong().toString() else v.toString()
+}
+
+/**
+ * The selected boundary's time, following it while it is dragged. The only thing in the panel that reads the
+ * labels being dragged: it is its own scope, so a move recomposes this line and not the panel (UX spec A3).
+ */
+@Composable
+private fun LiveBoundTime(ed: EditorState, ref: mlabeler.core.edit.BoundRef, settled: Double) {
+    Recompositions.hit("Inspector.boundTime")
+    val live = (ed.doc?.tiers?.getOrNull(ref.tier) as? IntervalTier)?.bounds?.getOrNull(ref.bound) ?: settled
+    KeyValue(S.time(), formatTime(live))
 }
 
 private val probEdgeStart = mlabeler.app.i18n.L("No pause at the start", "Нет паузы в начале")
@@ -538,7 +562,7 @@ private fun TierRow(ed: EditorState, k: Int, name: String, active: Boolean, inde
 }
 
 @Suppress("unused")
-private fun refText(ed: EditorState, r: IntervalRef) = (ed.doc?.tiers?.getOrNull(r.tier) as? IntervalTier)?.texts?.getOrNull(r.index)
+private fun refText(ed: EditorState, r: IntervalRef) = (ed.settledDoc?.tiers?.getOrNull(r.tier) as? IntervalTier)?.texts?.getOrNull(r.index)
 
 @Composable
 fun EmptyNote(text: String) {
@@ -574,7 +598,7 @@ private val statsLine = mlabeler.app.i18n.L("{0} ms average, {1} ms median, {2}%
 @Composable
 private fun CompareSection(ed: EditorState) {
     val c = T.c
-    val doc = ed.doc ?: return
+    val doc = ed.settledDoc ?: return
     // compare folders (each may have labels for this file) and results of autolabel kept for comparison
     val entries: List<Pair<String, EditorState.Reference?>> = ed.workspace.state.compareFolders.map { dir -> dir to ed.references.firstOrNull { it.folder == dir } } +
         ed.modelReferences.map { "" to it }
@@ -596,11 +620,15 @@ private fun CompareSection(ed: EditorState) {
             if (r == null) {
                 Text(noMatch(), color = c.muted, fontSize = 12.sp)
             } else {
-                for (t in r.doc.tiers.filterIsInstance<IntervalTier>()) {
-                    val main = mlabeler.core.check.Compare.counterpart(doc, t) ?: continue
-                    val st = mlabeler.core.check.Compare.stats(main, t)
+                // worked out once per committed change of the labels, not on every redraw of the panel
+                val stats = remember(doc, r) {
+                    r.doc.tiers.filterIsInstance<IntervalTier>().mapNotNull { t ->
+                        mlabeler.core.check.Compare.counterpart(doc, t)?.let { main -> t.name to mlabeler.core.check.Compare.stats(main, t) }
+                    }
+                }
+                for ((tierName, st) in stats) {
                     Text(
-                        t.name + ": " + statsLine.format(
+                        tierName + ": " + statsLine.format(
                             kotlin.math.round(st.meanMs * 10) / 10, kotlin.math.round(st.medianMs * 10) / 10,
                             kotlin.math.round(st.within20 * 100).toInt(), st.textMismatches,
                         ),

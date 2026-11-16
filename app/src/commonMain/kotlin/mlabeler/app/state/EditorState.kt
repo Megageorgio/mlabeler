@@ -6,7 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import mlabeler.core.io.decodeGuess
@@ -421,6 +424,7 @@ class EditorState(
             if (id != open && !h.dirty) { iter.remove(); openedOrder.remove(id) }
         }
         labelIndex = null
+        dropPrefetch()
     }
 
     private fun forgetOldHistories(opened: String) {
@@ -445,6 +449,12 @@ class EditorState(
     internal var committed by mutableStateOf<LabelDoc?>(null)
 
     val doc: LabelDoc? get() = dragDoc ?: committed
+
+    /**
+     * The labels as they were last committed: a drag doesn't change them, so everything outside the timeline
+     * (details, entries, status bar) keeps its picture until the drag ends (UX spec A3).
+     */
+    val settledDoc: LabelDoc? get() = committed
     var mode by mutableStateOf(Mode.Labels)
     val oto = OtoState(this, app)
     val cleanup = Cleanup(this, app)
@@ -457,7 +467,8 @@ class EditorState(
     var selection by mutableStateOf<Selection>(Selection.None)
     var activeTier by mutableIntStateOf(0)
     /** Interval tier whose boundaries are drawn over the waveform and spectrogram. */
-    val guideTier: Int get() = doc?.let { d -> if (d.tiers.getOrNull(activeTier) is IntervalTier) activeTier else d.phonemeTierIndex() } ?: 0
+    // a drag never changes which tiers there are: the settled labels answer this without following every move
+    val guideTier: Int get() = settledDoc?.let { d -> if (d.tiers.getOrNull(activeTier) is IntervalTier) activeTier else d.phonemeTierIndex() } ?: 0
 
     // view
     var viewStart by mutableStateOf(0.0)
@@ -516,32 +527,58 @@ class EditorState(
         scope.launch {
             while (isActive) {
                 delay(2000)
-                runCatching { watch() }
+                try { watch() } catch (e: Exception) { if (e is CancellationException) throw e }
             }
         }
     }
 
     internal fun now() = kotlin.time.Clock.System.now().toEpochMilliseconds()
 
-    private fun watch() {
+    /**
+     * Label files are read and written here, one job at a time and in the order asked: a save of a file always
+     * reaches the disk before that file is read again (UX spec A8), and none of it holds up the UI thread.
+     */
+    internal val labelIo: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1)
+
+    /** A write of a file's labels going on in the background (saving on switching files, autosave). */
+    private class LabelWrite(val job: Job, val version: Long)
+    private val labelWrites = mutableMapOf<String, LabelWrite>()
+
+    /** True while labels of [id] are being written in the background. */
+    internal fun writingLabels(id: String): Boolean = labelWrites[id]?.job?.isActive == true
+
+    internal suspend fun watch() {
         val auto = settings.edit.autosaveSeconds
-        if (auto > 0 && dirty && dragDoc == null && editingText == null && now() - lastEdit > auto * 1000L) save(quiet = true)
+        if (auto > 0 && dirty && dragDoc == null && editingText == null && now() - lastEdit > auto * 1000L) {
+            if (mode == Mode.Oto) oto.save(quiet = true) else if (item?.id?.let { writingLabels(it) } != true) saveLabelsInBackground()
+        }
         val it = item ?: return
+        // our own write changes the file's time: not a change made outside
+        if (writingLabels(it.id)) return
+        val path = it.labelPath
+        // the disk is asked off the UI thread (a folder of documents on a phone asks the system per file)
+        val (am, m) = withContext(labelIo) {
+            runCatching { workspace.fs.lastModified(it.audioPath) }.getOrDefault(0L) to path?.let { p -> workspace.fs.lastModified(p) }
+        }
+        // another file was opened meanwhile, or a save of this one began: the next round looks again
+        if (item?.id != it.id || writingLabels(it.id)) return
         // the recording itself changed (cleaned in another editor): show the new sound, labels stay
-        val am = runCatching { workspace.fs.lastModified(it.audioPath) }.getOrDefault(0L)
         if (audioMtime > 0 && am > audioMtime && !loading && toolkitBusy == null) {
             audioMtime = am
             reloadAudio()
             app.message(S.audioReloaded())
             return
         }
-        val path = it.labelPath ?: return
+        if (path == null || m == null) return
         val known = labelMtime[it.id] ?: return
-        val m = workspace.fs.lastModified(path)
         if (m <= known) return
         if (!labelsDirty) {
+            val dur = duration
+            val d = withContext(labelIo) { runCatching { workspace.readLabels(it, dur) }.getOrNull() }
+            // edited or switched while the file was read: looked at again next time
+            if (item?.id != it.id || labelsDirty || dragDoc != null) return
             labelMtime[it.id] = m
-            val d = runCatching { workspace.readLabels(it, duration) }.getOrNull() ?: return
+            if (d == null) return
             if (d != committed) {
                 commit(d)
                 history?.markSaved()
@@ -795,7 +832,7 @@ class EditorState(
      * plugin): its undo history goes, the list of files and the change times follow.
      */
     fun writeOtherLabels(f: Item, doc: LabelDoc, duration: Double, format: mlabeler.core.format.LabelFormat? = null) {
-        val updated = workspace.writeLabels(f, doc, duration, format)
+        val updated = exclusiveWrite { bumpWrite(f.id); workspace.writeLabels(f, doc, duration, format) }
         histories.remove(f.id)
         items = items.map { x -> if (x.id == f.id) updated else x }
         updated.labelPath?.let { p -> labelTimes = labelTimes + (updated.id to (runCatching { workspace.fs.lastModified(p) }.getOrNull() ?: 0L)) }
@@ -1329,7 +1366,9 @@ class EditorState(
             index = -1
             return
         }
-        if (settings.edit.saveOnSwitch && labelsDirty && !saveLabels(quiet = true)) return
+        // the labels of the file being left are written in the background: switching files is not held up by the
+        // disk, and the next read of that file waits for this write (UX spec A7/A8)
+        if (settings.edit.saveOnSwitch && labelsDirty) saveLabelsInBackground()
         rememberView()
         carriedZoom = if (audio != null) pixelsPerSecond else null
         stop()
@@ -1394,7 +1433,8 @@ class EditorState(
 
     private fun load(item: Item) {
         loadJob?.cancel()
-        audioMtime = runCatching { workspace.fs.lastModified(item.audioPath) }.getOrDefault(0L)
+        // the recording's time is read with it in the background; 0 until then (the watch waits for it)
+        audioMtime = 0L
         if (item.audioPath != lastLoadedPath) cleanup.clearFound()
         lastLoadedPath = item.audioPath
         audio = null
@@ -1420,14 +1460,25 @@ class EditorState(
         history = cached
         committed = cached?.current
         docVersion++
+        // the neighbour decoded ahead of time: taken when this is it, else let go (only one is kept)
+        prefetchJob?.cancel()
+        val candidate = prefetched?.takeIf { it.path == item.audioPath }
+        prefetched = null
         loadJob = scope.launch {
-            val result = withContext(Dispatchers.Default) {
+            // the sound and its peaks come together, so the waveform is there in the first frame it is shown
+            // (UX spec A7); the labels follow, read after a write of this file still going on
+            val mtime = withContext(Dispatchers.Default) { runCatching { workspace.fs.lastModified(item.audioPath) }.getOrDefault(0L) }
+            ensureActive()
+            audioMtime = mtime
+            val ready = candidate?.takeIf { it.mtime == mtime }
+            val decoded = ready?.let { Result.success(it.audio to it.peaks) } ?: withContext(Dispatchers.Default) {
                 runCatching {
-                    AudioFiles.read(workspace.fs, item.audioPath)
+                    val a = AudioFiles.read(workspace.fs, item.audioPath)
+                    a to Peaks.build(a.samples, a.sampleRate)
                 }
             }
             ensureActive()
-            val a = result.getOrElse {
+            val (a, builtPeaks) = decoded.getOrElse {
                 loading = false
                 // a recording too long for the memory of this device: said plainly (not "Java heap space")
                 val why = if (it is OutOfMemoryError) tooLongForMemory() else it.message ?: it.toString()
@@ -1435,9 +1486,9 @@ class EditorState(
                 return@launch
             }
             if (cached == null) {
-                val d = withContext(Dispatchers.Default) {
-                    runCatching { labelMtime[item.id] = item.labelPath?.let { p -> workspace.fs.lastModified(p) } ?: 0L; workspace.readLabels(item, a.duration) }
-                }
+                val (mtime, d) = loadLabelsFor(item, a.duration)
+                ensureActive()
+                labelMtime[item.id] = mtime
                 val docValue = d.getOrElse {
                     app.message(S.labelsUnreadable.format(it.message ?: ""), error = true)
                     LabelDoc.empty(a.duration)
@@ -1448,6 +1499,7 @@ class EditorState(
                 committed = docValue
             }
             audio = a
+            peaks = builtPeaks
             val st = workspace.itemState(item.id)
             val carried = carriedZoom
             carriedZoom = null
@@ -1476,15 +1528,61 @@ class EditorState(
             docChanged()
             oto.onItemOpened()
             loadReferences()
-            peaks = withContext(Dispatchers.Default) { Peaks.build(a.samples, a.sampleRate) }
+            // what the eye needs first: the spectrogram, then the loudness and the pitch lanes (UX spec A7)
+            computeSpectrogram(a)
             power = withContext(Dispatchers.Default) { mlabeler.core.dsp.Pitch.power(a.samples, a.sampleRate) }
             loadGainEdits()
-            if (settings.layout.showPitch) pitch = withContext(Dispatchers.Default) { pitchOf(item, a) }
-            computeSpectrogram(a)
-            if (pitch == null) pitch = withContext(Dispatchers.Default) { pitchOf(item, a) }
+            pitch = withContext(Dispatchers.Default) { pitchOf(item, a) }
             loadF0Edits()
             fitPitchRange()
+            schedulePrefetch()
         }
+    }
+
+    // ---------- the next file, decoded ahead of time ----------
+
+    /** The recording after the open one in the list, decoded with its peaks while the user looks at this one. */
+    private class Prefetched(val path: String, val mtime: Long, val audio: Audio, val peaks: Peaks)
+    private var prefetched: Prefetched? = null
+    private var prefetchJob: Job? = null
+
+    /**
+     * After 300 ms with nothing else to do, decodes the next file of the list (at most one is kept; on a phone
+     * only recordings shorter than a minute). It runs after the open file's own analysis, so it never makes that
+     * one later; opening another file or [trimMemory] drops it.
+     */
+    private fun schedulePrefetch() {
+        prefetchJob?.cancel()
+        val list = filtered()
+        val pos = list.indexOfFirst { it.first == index }
+        val next = list.getOrNull(pos + 1)?.second ?: return
+        if (prefetched?.path == next.audioPath) return
+        prefetched = null
+        prefetchJob = scope.launch {
+            delay(300)
+            val got = withContext(Dispatchers.Default) {
+                runCatching {
+                    val mtime = workspace.fs.lastModified(next.audioPath)
+                    // a phone keeps only a short neighbour, and learns the length from a WAV header (finding the
+                    // length of another format means decoding it); a computer skips very long ones (twice the memory)
+                    val header = runCatching { workspace.fs.open(next.audioPath).use { s -> Wav.duration(s) } }.getOrNull()
+                    if (Platform.isMobile && (header == null || header >= 60.0)) return@runCatching null
+                    if (header != null && header >= 20 * 60.0) return@runCatching null
+                    val a = AudioFiles.read(workspace.fs, next.audioPath)
+                    ensureActive()
+                    if (a.duration >= (if (Platform.isMobile) 60.0 else 20 * 60.0)) return@runCatching null
+                    Prefetched(next.audioPath, mtime, a, Peaks.build(a.samples, a.sampleRate))
+                }.getOrNull()
+            }
+            ensureActive()
+            prefetched = got
+        }
+    }
+
+    private fun dropPrefetch() {
+        prefetchJob?.cancel()
+        prefetchJob = null
+        prefetched = null
     }
 
     // ---------- document ----------
@@ -1500,13 +1598,23 @@ class EditorState(
     private var scriptProblems: List<mlabeler.core.check.Problem> = emptyList()
     private var scriptDoc: LabelDoc? = null
     private var scriptJob: Job? = null
-    /** Own check scripts, read again when the folder opens or the settings page asks. */
-    var checkScripts: List<mlabeler.app.plugins.CheckScripts.Script> = runCatching { mlabeler.app.plugins.CheckScripts.load(workspace.root) }.getOrDefault(emptyList())
+    /** Own check scripts, read again when the folder opens or the settings page asks (read off the UI thread). */
+    var checkScripts by mutableStateOf<List<mlabeler.app.plugins.CheckScripts.Script>>(emptyList())
+    private var scriptsLoad: Job? = null
 
     fun reloadCheckScripts() {
-        checkScripts = runCatching { mlabeler.app.plugins.CheckScripts.load(workspace.root) }.getOrDefault(emptyList())
-        docChanged()
+        scriptsLoad?.cancel()
+        scriptsLoad = scope.launch {
+            val loaded = withContext(Dispatchers.Default) {
+                runCatching { mlabeler.app.plugins.CheckScripts.load(workspace.root) }.getOrDefault(emptyList())
+            }
+            checkScripts = loaded
+            docChanged()
+        }
     }
+
+    // after the fields above: the first read may finish at once
+    init { reloadCheckScripts() }
 
     private fun runScripts(d: LabelDoc, builtIn: List<mlabeler.core.check.Problem>) {
         scriptJob?.cancel()
@@ -1516,10 +1624,15 @@ class EditorState(
         val dur = duration
         scriptJob = scope.launch {
             delay(250)
-            val found = runCatching { mlabeler.app.plugins.CheckScripts.run(scripts, d, name, dur) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; emptyList() }
+            // the scripts and the conversion of the labels for them run off the UI thread (UX spec A8)
+            val found = withContext(Dispatchers.Default) {
+                runCatching { mlabeler.app.plugins.CheckScripts.run(scripts, d, name, dur) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; emptyList() }
+            }
+            // a result for labels that changed meanwhile is dropped: the newer run brings its own
+            if (committed !== d) return@launch
             scriptProblems = found
             scriptDoc = d
-            if (committed === d) problems = builtIn + found
+            problems = builtIn + found
         }
     }
 
@@ -1692,8 +1805,12 @@ class EditorState(
         val d = committed ?: return true
         val h = history ?: return true
         try {
-            val updated = workspace.writeLabels(it, d, duration, if (it.labelFormat == null) (workspace.state.defaultFormat) else null,
-                f0 = if (f0Edits != null) ::drawnF0At else null)
+            // a background write of this file not yet on disk becomes stale: only the newest labels stay there
+            val updated = exclusiveWrite {
+                bumpWrite(it.id)
+                workspace.writeLabels(it, d, duration, if (it.labelFormat == null) (workspace.state.defaultFormat) else null,
+                    f0 = if (f0Edits != null) ::drawnF0At else null)
+            }
             items = items.map { x -> if (x.id == it.id) updated else x }
             h.markSaved()
             labelIndex = null
@@ -1708,6 +1825,86 @@ class EditorState(
         }
     }
 
+    /**
+     * Writes the open file's labels in the background (switching files, autosave): the file is read again only
+     * after this write is through ([labelIo] keeps the order, see [loadLabelsFor]). The undo history stays dirty
+     * until the write succeeds, so a failure is written again when the folder closes.
+     */
+    internal fun saveLabelsInBackground() {
+        val it = item ?: return
+        val d = committed ?: return
+        val h = history ?: return
+        val dur = duration
+        val format = if (it.labelFormat == null) workspace.state.defaultFormat else null
+        // what is drawn now: the next file clears f0Edits and pitch before this write may run
+        val f0 = f0Edits?.copyOf()?.let { e -> pitch?.hop?.let { hop -> { t: Double -> e.getOrNull(kotlin.math.round(t / hop).toInt())?.takeIf { v -> !v.isNaN() } } } }
+        writeInBackground(it, h, d, dur, format, f0)
+    }
+
+    private fun writeInBackground(it: Item, h: History<LabelDoc>, d: LabelDoc, dur: Double, format: mlabeler.core.format.LabelFormat?, f0: ((Double) -> Float?)?) {
+        val version = h.version
+        val seq = exclusiveWrite { bumpWrite(it.id) }
+        // a write of this file still going on: this one goes after it
+        val previous = labelWrites[it.id]?.job
+        val job = scope.launch {
+            previous?.join()
+            val result = withContext(labelIo) {
+                runCatching {
+                    // a newer write was asked for meanwhile (here or by a save on the UI thread): this one is older
+                    val updated = exclusiveWrite { if (writeSeq[it.id] != seq) null else workspace.writeLabels(it, d, dur, format, f0 = f0) }
+                        ?: return@runCatching null
+                    updated to (updated.labelPath?.let { p -> runCatching { workspace.fs.lastModified(p) }.getOrNull() } ?: 0L)
+                }
+            }
+            result.onSuccess { r ->
+                val (updated, mtime) = r ?: return@onSuccess
+                items = items.map { x -> if (x.id == it.id) updated else x }
+                labelIndex = null
+                labelTimes = labelTimes + (updated.id to mtime)
+                labelMtime[updated.id] = mtime
+                // edited again while it was written: it stays dirty and is written again later
+                if (h.version == version) h.savedVersion = version
+                docVersion++
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                app.message(S.cannotSave.format(e.message ?: e.toString()), error = true)
+            }
+        }
+        labelWrites[it.id] = LabelWrite(job, version)
+    }
+
+    /**
+     * Per file: bumped by every write asked for, so a background write that waited can tell it is stale. Read and
+     * changed only inside [exclusiveWrite], so the check and the write it allows are one step.
+     */
+    private val writeSeq = mutableMapOf<String, Int>()
+    private fun bumpWrite(id: String): Int = ((writeSeq[id] ?: 0) + 1).also { writeSeq[id] = it }
+
+    /**
+     * Label files are written by one thread at a time: a save on the UI thread (Ctrl+S, closing) and one in the
+     * background never write together, and a stale background write can't land after a newer one. Writes take
+     * milliseconds, so the wait is a short spin.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private val writing = kotlin.concurrent.atomics.AtomicInt(0)
+
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private inline fun <T> exclusiveWrite(write: () -> T): T {
+        while (!writing.compareAndSet(0, 1)) { /* another write of labels is finishing */ }
+        try { return write() } finally { writing.store(0) }
+    }
+
+    /** Waits for writes of [it] still going on, then reads its labels and their time (off the UI thread). */
+    private suspend fun loadLabelsFor(it: Item, duration: Double): Pair<Long, Result<LabelDoc>> {
+        labelWrites[it.id]?.job?.join()
+        // the write may have made the file (a recording without labels gets them on its first save)
+        val fresh = items.firstOrNull { x -> x.id == it.id } ?: it
+        return withContext(labelIo) {
+            val mtime = runCatching { fresh.labelPath?.let { p -> workspace.fs.lastModified(p) } ?: 0L }.getOrDefault(0L)
+            mtime to runCatching { workspace.readLabels(fresh, duration) }
+        }
+    }
+
     /** Includes files edited earlier with save-on-switch disabled. Failed writes keep their undo histories dirty. */
     fun savePendingChanges(): Boolean {
         finishEditing()
@@ -1717,8 +1914,12 @@ class EditorState(
             try {
                 val original = items.firstOrNull { it.id == id } ?: error("Recording is missing: $id")
                 val d = h.current
-                val updated = workspace.writeLabels(original, d, d.end,
-                    if (original.labelFormat == null) workspace.state.defaultFormat else null)
+                // a background write of this file (saved on switching) not yet on disk is not needed any more
+                val updated = exclusiveWrite {
+                    bumpWrite(id)
+                    workspace.writeLabels(original, d, d.end,
+                        if (original.labelFormat == null) workspace.state.defaultFormat else null)
+                }
                 items = items.map { if (it.id == id) updated else it }
                 h.markSaved()
             } catch (e: Exception) {
@@ -1735,6 +1936,7 @@ class EditorState(
     fun saveAllOnClose(): Boolean {
         if (settings.edit.saveOnSwitch && !savePendingChanges()) return false
         rememberView()
+        dropPrefetch()
         player.release()
         scope.cancel()
         return true
@@ -1916,7 +2118,7 @@ class EditorState(
         for (b in inside) nb[b] = nb[b] + dt
         dragDoc = d.replace(k, t.copy(bounds = nb))
         range = groupRange?.let { (a, b) -> a + dt to b + dt }
-        docVersion++
+        // no docVersion here: the timeline follows dragDoc, the panels wait for the commit at the end
     }
 
     fun endGroupDrag() {
@@ -2266,11 +2468,13 @@ class EditorState(
             val t0 = now()
             try {
                 while (true) {
-                    val f = ((now() - t0).toDouble() / ms).coerceIn(0.0, 1.0)
-                    // stays bright a little, then fades out
-                    changeGlow = (1.0 - ((f - 0.25) / 0.75).coerceIn(0.0, 1.0)).let { it * it }.toFloat()
+                    var f = 0.0
+                    onFrame {
+                        f = ((now() - t0).toDouble() / ms).coerceIn(0.0, 1.0)
+                        // stays bright a little, then fades out
+                        changeGlow = (1.0 - ((f - 0.25) / 0.75).coerceIn(0.0, 1.0)).let { it * it }.toFloat()
+                    }
                     if (f >= 1.0) break
-                    delay(16)
                 }
             } finally {
                 changeGlow = 0f
@@ -2417,16 +2621,18 @@ class EditorState(
             val t0 = now()
             try {
                 while (true) {
-                    val f = ((now() - t0).toDouble() / ms).coerceIn(0.0, 1.0)
-                    val e = 1 - (1 - f) * (1 - f) * (1 - f)
-                    // the zoom changes evenly on a log scale; the middle of the view travels in a straight line
-                    val pps = kotlin.math.exp(kotlin.math.ln(p0) + (kotlin.math.ln(p1) - kotlin.math.ln(p0)) * e)
-                    val mid0 = s0 + viewWidthPx / p0 / 2
-                    val mid1 = s1 + viewWidthPx / p1 / 2
-                    pixelsPerSecond = pps
-                    viewStart = mid0 + (mid1 - mid0) * e - viewWidthPx / pps / 2
+                    var f = 0.0
+                    onFrame {
+                        f = ((now() - t0).toDouble() / ms).coerceIn(0.0, 1.0)
+                        val e = 1 - (1 - f) * (1 - f) * (1 - f)
+                        // the zoom changes evenly on a log scale; the middle of the view travels in a straight line
+                        val pps = kotlin.math.exp(kotlin.math.ln(p0) + (kotlin.math.ln(p1) - kotlin.math.ln(p0)) * e)
+                        val mid0 = s0 + viewWidthPx / p0 / 2
+                        val mid1 = s1 + viewWidthPx / p1 / 2
+                        pixelsPerSecond = pps
+                        viewStart = mid0 + (mid1 - mid0) * e - viewWidthPx / pps / 2
+                    }
                     if (f >= 1.0) break
-                    delay(16)
                 }
                 viewStart = s1; pixelsPerSecond = p1
             } finally {
@@ -2511,28 +2717,43 @@ class EditorState(
         val vol = settings.edit.volume.coerceIn(0f, 1f)
         // a quieter or slowed copy of the part: positions map back to the recording
         val copy = slow || vol < 0.995f
-        try {
-            if (copy) {
-                var part = if (slow) mlabeler.core.dsp.Stretch.wsola(a.samples.copyOfRange(s, e), sr, speed) else a.samples.copyOfRange(s, e)
-                if (vol < 0.995f) { if (!slow) part = part.copyOf(); for (i in part.indices) part[i] *= vol }
-                player.play(Audio(sr, part), 0, part.size, loop)
-            } else {
-                player.play(a, s, e, loop)
+        if (!copy) {
+            try { player.play(a, s, e, loop) } catch (ex: Exception) {
+                app.message(S.cannotPlay.format(ex.message ?: ex.toString()), error = true)
+                return
             }
-        } catch (ex: Exception) {
-            app.message(S.cannotPlay.format(ex.message ?: ex.toString()), error = true)
+            playing = true
+            playJob = scope.launch { followPlayback(s, sr, slow = false, copy = false, speed = speed) }
             return
         }
-        playing = true
+        // stretching (and even just copying) a long part takes a while: done off the UI thread, then played (UX spec A6)
         playJob = scope.launch {
-            delay(30)
-            // the sound card reports its position in buffer-sized steps: between steps the playhead runs on the clock,
-            // so the picture moves evenly (needed when the view rides along with the playhead)
-            var lastRaw = Double.NaN
-            var lastAt = 0L
-            val rate = if (slow) speed.toDouble() else 1.0
-            val clock = kotlin.time.TimeSource.Monotonic.markNow()
-            while (isActive && player.isPlaying) {
+            val part = withContext(Dispatchers.Default) {
+                var p = if (slow) mlabeler.core.dsp.Stretch.wsola(a.samples.copyOfRange(s, e), sr, speed) else a.samples.copyOfRange(s, e)
+                if (vol < 0.995f) { if (!slow) p = p.copyOf(); for (i in p.indices) p[i] *= vol }
+                p
+            }
+            ensureActive()
+            try { player.play(Audio(sr, part), 0, part.size, loop) } catch (ex: Exception) {
+                app.message(S.cannotPlay.format(ex.message ?: ex.toString()), error = true)
+                return@launch
+            }
+            playing = true
+            followPlayback(s, sr, slow, copy = true, speed = speed)
+        }
+    }
+
+    /** Moves the playhead with the sound, once per frame, until it ends. */
+    private suspend fun followPlayback(s: Int, sr: Int, slow: Boolean, copy: Boolean, speed: Double) {
+        delay(30)
+        // the sound card reports its position in buffer-sized steps: between steps the playhead runs on the clock,
+        // so the picture moves evenly (needed when the view rides along with the playhead)
+        var lastRaw = Double.NaN
+        var lastAt = 0L
+        val rate = if (slow) speed else 1.0
+        val clock = kotlin.time.TimeSource.Monotonic.markNow()
+        while (currentCoroutineContext().isActive && player.isPlaying) {
+            onFrame {
                 val p = runCatching { player.position() }.getOrDefault(-1)
                 if (p >= 0) {
                     val raw = when {
@@ -2546,11 +2767,27 @@ class EditorState(
                     playhead = t
                     followPlayhead(t)
                 }
-                delay(8)
             }
-            playing = false
-            playhead = null
         }
+        playing = false
+        playhead = null
+    }
+
+    /**
+     * The frame clock of the window showing this editor, set by the screen. Playback and glides move once per
+     * frame on it instead of polling with a timer (UX spec A9/A10).
+     */
+    var frameClock: androidx.compose.runtime.MonotonicFrameClock? = null
+
+    /**
+     * Runs [body] in the next frame. Without a window (tests) or when no frame comes for a while (a minimised
+     * window draws none), it runs after a short wait instead, so playback still ends and states settle.
+     */
+    private suspend fun onFrame(body: () -> Unit) {
+        val clock = frameClock
+        if (clock == null) { delay(16); body(); return }
+        val ran = kotlinx.coroutines.withTimeoutOrNull(100) { clock.withFrameNanos { body() } }
+        if (ran == null) body()
     }
 
     /** Keeps the playhead in view while playing (Settings → Editing → following the playback). */
