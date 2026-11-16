@@ -162,15 +162,15 @@ actual fun ImageBitmap.readyToDraw(): ImageBitmap = apply { prepareToDraw() }
 actual val resizeHorizontalIcon: PointerIcon = PointerIcon.Hand
 
 actual class AudioOut actual constructor() {
-    private val player = AndroidAudioPlayer(::AndroidPlaybackTrack) { error ->
+    private val player = AndroidAudioPlayer(::AndroidPlaybackTrack, onFailure = { error ->
         android.util.Log.w("mLabeler", "Audio playback failed", error)
         PlaybackProblems.report?.invoke(error)
-    }
+    })
     actual fun play(audio: Audio, from: Int, to: Int, loop: Boolean) = player.play(audio, from, to, loop)
     actual fun stop() = player.stop()
     actual val isPlaying: Boolean get() = player.isPlaying
     actual fun position(): Int = player.position()
-    actual fun release() = stop()
+    actual fun release() = player.release()
 }
 
 private fun hasAccess(context: Context): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
