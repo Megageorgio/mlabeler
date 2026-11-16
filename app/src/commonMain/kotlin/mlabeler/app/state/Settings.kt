@@ -143,7 +143,7 @@ data class EditSettings(
     /** After adding a boundary with the mouse: play the part before it. */
     val cutPlay: Boolean = true,
     /** After moving a boundary, select the phoneme it belongs to (Space then plays it). */
-    val selectAfterDrag: Boolean = true,
+    val selectAfterDrag: Boolean = false, // off: the boundary stays selected, so , and . nudge it at once (UX spec B3)
     /** A click on the waveform or spectrogram removes the phoneme selection (Space then plays from the cursor). */
     val audioClickDeselects: Boolean = true,
     /** Playback speed, 0.25..1, pitch kept. */
