@@ -69,7 +69,9 @@ fun SetupDialog(app: AppState) {
     val c = T.c
     var step by remember { mutableStateOf(0) }
     val s = app.settings
-    Overlay({ app.applyEnvironment("basic") }, 760) {
+    // the environment of the defaults (computers: the quiet one) is marked and is what closing the dialog keeps
+    val preset = remember { mlabeler.app.state.AppSettings().environment }
+    Overlay({ app.applyEnvironment(preset) }, 760) {
         if (step == 0) DialogContent(footer = { Btn(SetupTitles.next(), primary = true) { step = 1 } }) {
             Text(SetupTitles.welcome(), color = c.text, fontSize = 17.sp)
             Text(SetupTitles.intro(), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
@@ -122,7 +124,7 @@ fun SetupDialog(app: AppState) {
         }) {
             Text(S.chooseEnvironment(), color = c.text, fontSize = 17.sp)
             Text(S.chooseEnvironmentHint(), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
-            EnvironmentCards(app, Environments.builtIns(), current = null) { app.applyEnvironment(it.id); app.updater.checkAtStart() }
+            EnvironmentCards(app, Environments.builtIns(), current = preset) { app.applyEnvironment(it.id); app.updater.checkAtStart() }
         }
     }
 }

@@ -260,13 +260,18 @@ data class QuickLabelSettings(
     val usePhonemes: Boolean = false,
 )
 
-@Serializable
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@kotlinx.serialization.KeepGeneratedSerializer
+@Serializable(with = ToolbarSettingsJson::class)
 data class ToolbarSettings(
     /** Button groups shown, in order. */
-    val groups: List<String> = ToolbarGroups.simple,
-    /** Text under the buttons. */
-    val labels: Boolean = true,
-    val big: Boolean = true,
+    val groups: List<String> = ToolbarGroups.default,
+    /**
+     * Text under the buttons. Computers: off, small icons with the name and key in the tooltip, so the picture gets
+     * the room (UX spec C5); phones and tablets keep big labelled buttons for the thumb.
+     */
+    val labels: Boolean = Platform.isMobile,
+    val big: Boolean = Platform.isMobile,
     /** Order of all groups, shown or not (so turning one off and on keeps its place). */
     val order: List<String> = emptyList(),
     /** A button with the interface scale in percent (null = on phones and tablets only). */
@@ -292,6 +297,8 @@ data class ToolbarSettings(
         if (new.isEmpty() || known.isEmpty()) return this
         val o = fullOrder()
         val vis = groups.toSet() + new.filter { ToolbarGroups.shownWith[it] in groups }
+        // nothing toggled or moved yet: no order is written, so the toolbar stays a default and later defaults reach it
+        if (order.isEmpty()) return if (vis.size == groups.size) this else copy(groups = o.filter { it in vis })
         return copy(order = o, groups = o.filter { it in vis })
     }
 
@@ -313,11 +320,22 @@ data class ToolbarSettings(
 }
 
 object ToolbarGroups {
+    /** Previous and next file. */
     const val FILES = "files"
+    const val SAVE = "save"
     const val HISTORY = "history"
+    /** Play / stop. */
     const val PLAY = "play"
+    /** Loop and speed. */
+    const val LOOP = "loop"
+    /** Split and remove (oto: add and remove). */
     const val EDIT = "edit"
+    /** Merge and rename (oto: duplicate). */
+    const val EDIT_MORE = "edit-more"
+    /** Ripple and linked (oto: markers moved together). */
     const val MODES = "modes"
+    /** Sound editing. */
+    const val SOUND = "sound"
     const val VIEW = "view"
     const val ZOOM = "zoom"
     const val AUTO = "auto"
@@ -325,10 +343,72 @@ object ToolbarGroups {
     const val QUICK = "quick"
     const val MARKS = "marks"
     const val EXTRAS = "extras"
-    val all = listOf(FILES, HISTORY, PLAY, EDIT, MODES, AUTO, QUICK, MARKS, VIEW, ZOOM, EXTRAS)
-    val simple = listOf(FILES, HISTORY, PLAY, EDIT, MODES, AUTO, QUICK)
+    val all = listOf(FILES, SAVE, HISTORY, PLAY, LOOP, EDIT, EDIT_MORE, MODES, SOUND, AUTO, QUICK, MARKS, VIEW, ZOOM, EXTRAS)
+    /** Every button the toolbar had before UX C5: the "basic" environment and phones. */
+    val simple = listOf(FILES, SAVE, HISTORY, PLAY, LOOP, EDIT, EDIT_MORE, MODES, SOUND, AUTO, QUICK)
+    /** The nine buttons used all the time (UX spec C5); the rest is in the menus and the command list. */
+    val main = listOf(FILES, HISTORY, PLAY, EDIT, MODES)
+    val default: List<String> get() = if (Platform.isMobile) simple else main
     /** A group new to saved settings is shown if this one is. */
     val shownWith = mapOf(QUICK to AUTO)
+    /**
+     * Groups split off an older one in UX C5 (save off files, loop and speed off play…): in settings saved before,
+     * the older group held their buttons, so they come along wherever it is. Shown next to each other, the two
+     * share one frame, as they did.
+     */
+    val splitFrom = mapOf(FILES to SAVE, PLAY to LOOP, EDIT to EDIT_MORE, MODES to SOUND)
+    /** The groups before UX C5, in their order. */
+    internal val allBefore = listOf(FILES, HISTORY, PLAY, EDIT, MODES, AUTO, QUICK, MARKS, VIEW, ZOOM, EXTRAS)
+    internal val simpleBefore = listOf(FILES, HISTORY, PLAY, EDIT, MODES, AUTO, QUICK)
+
+    /** [l] with the groups split off its groups put right after them. */
+    internal fun withSplitParts(l: List<String>): List<String> = buildList {
+        for (g in l) {
+            if (g !in this) add(g)
+            splitFrom[g]?.let { p -> if (p !in l && p !in this) add(p) }
+        }
+    }
+}
+
+/**
+ * Toolbar settings in settings.json and in environment files. Files written before UX C5 have no "v": a field
+ * missing there meant that time's default, labelled big buttons and the old groups. A toolbar the user had set up
+ * (groups, names or size) keeps that look; one only reordered by the program takes today's defaults. The groups
+ * split off since then come along with their old group. Newer files carry "v" and follow the usual rule: a field
+ * missing is today's default.
+ */
+internal object ToolbarSettingsJson : kotlinx.serialization.json.JsonTransformingSerializer<ToolbarSettings>(ToolbarSettings.generatedSerializer()) {
+    private const val V = "v"
+    private const val VERSION = 2
+
+    override fun transformSerialize(element: kotlinx.serialization.json.JsonElement) =
+        if (element is kotlinx.serialization.json.JsonObject) kotlinx.serialization.json.JsonObject(element + (V to kotlinx.serialization.json.JsonPrimitive(VERSION))) else element
+
+    override fun transformDeserialize(element: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement {
+        if (element !is kotlinx.serialization.json.JsonObject) return element
+        if (V in element) return kotlinx.serialization.json.JsonObject(element - V)
+        return fromBefore(element)
+    }
+
+    private fun strings(e: kotlinx.serialization.json.JsonElement?): List<String>? =
+        (e as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+
+    private fun array(l: List<String>) = kotlinx.serialization.json.JsonArray(l.map { kotlinx.serialization.json.JsonPrimitive(it) })
+
+    private fun fromBefore(o: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonObject {
+        val m = o.toMutableMap()
+        val setUp = "groups" in o || "labels" in o || "big" in o
+        if (setUp) {
+            m["groups"] = array(ToolbarGroups.withSplitParts(strings(o["groups"]) ?: ToolbarGroups.simpleBefore))
+            if ("labels" !in o) m["labels"] = kotlinx.serialization.json.JsonPrimitive(true)
+            if ("big" !in o) m["big"] = kotlinx.serialization.json.JsonPrimitive(true)
+        }
+        strings(o["order"])?.let { order ->
+            // the order the program itself wrote, all groups in their usual places, is no choice of the user's
+            if (order == ToolbarGroups.allBefore) m.remove("order") else m["order"] = array(ToolbarGroups.withSplitParts(order))
+        }
+        return kotlinx.serialization.json.JsonObject(m)
+    }
 }
 
 @Serializable
@@ -383,8 +463,8 @@ data class AppSettings(
     val setupDone: Boolean = false,
     /** List mp3, flac, ogg … too (needs ffmpeg on computers); WAV only by default. */
     val otherAudio: Boolean = false,
-    /** Id of the chosen work environment (built-in id or "user:<name>"). */
-    val environment: String = "basic",
+    /** Id of the chosen work environment (built-in id or "user:<name>"); computers start in the quiet one (UX spec C5). */
+    val environment: String = if (Platform.isMobile) "basic" else "quiet",
     val mouse: MouseSettings = MouseSettings(),
     /** Interface font from the system; empty = the theme's. */
     val font: String = "",
