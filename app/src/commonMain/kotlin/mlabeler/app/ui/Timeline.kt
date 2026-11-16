@@ -22,10 +22,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -98,14 +102,24 @@ import mlabeler.core.model.LabelDoc
 import mlabeler.core.model.NoteTier
 import mlabeler.core.model.PointTier
 import mlabeler.core.model.name
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.log10
+import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.time.TimeSource
 
 /** Width of the piano keys at the left of the pitch lane, dp. */
 internal const val PIANO_KEYS = 22f
@@ -296,8 +310,16 @@ internal fun lut(colors: List<Color>, brightness: Float, contrast: Float): IntAr
     }
 }
 
-internal fun renderSpectrogram(spec: Spectrogram, viewStart: Double, pps: Double, widthPx: Int, maxFreq: Float, lut: IntArray): ImageBitmap? {
+/**
+ * Draws [spec] from [viewStart] at [pps], one column per pixel, using the first [ready] frames. Gives up (null) as
+ * soon as [cancelled] says so: it runs in the background and the view may have moved on.
+ */
+internal fun renderSpectrogram(
+    spec: Spectrogram, viewStart: Double, pps: Double, widthPx: Int, maxFreq: Float, lut: IntArray,
+    ready: Int = spec.ready, cancelled: () -> Boolean = { false },
+): ImageBitmap? {
     if (widthPx <= 0) return null
+    TimelineStats.onSpecRender?.invoke(widthPx)
     val melTop = Spectrogram.hzToMel(min(maxFreq.toDouble(), spec.maxFreq)) / Spectrogram.hzToMel(spec.maxFreq)
     val bands = max(8, (spec.bands * melTop).toInt())
     val h = bands
@@ -305,16 +327,17 @@ internal fun renderSpectrogram(spec: Spectrogram, viewStart: Double, pps: Double
     val framesPerSec = spec.sampleRate.toDouble() / spec.hop
     val bg = lut[0]
     for (x in 0 until widthPx) {
+        if (x and 63 == 0 && cancelled()) return null
         val t0 = viewStart + x / pps
         val t1 = viewStart + (x + 1) / pps
         var f0 = floor(t0 * framesPerSec).toInt()
         var f1 = floor(t1 * framesPerSec).toInt()
         if (f1 <= f0) f1 = f0 + 1
-        if (f0 < 0 || f0 >= spec.ready) {
+        if (f0 < 0 || f0 >= ready) {
             for (y in 0 until h) pixels[y * widthPx + x] = bg
             continue
         }
-        f1 = min(f1, spec.ready)
+        f1 = min(f1, ready)
         if (f1 - f0 > 8) {
             // many frames per pixel: sample a few
             val step = (f1 - f0) / 8
@@ -331,8 +354,8 @@ internal fun renderSpectrogram(spec: Spectrogram, viewStart: Double, pps: Double
         } else if (f1 - f0 == 1 && pps > framesPerSec) {
             // zoomed in past one column per pixel: blend the two nearest columns instead of repeating one
             val pos = ((t0 + t1) / 2) * framesPerSec - 0.5
-            val a = floor(pos).toInt().coerceIn(0, spec.ready - 1)
-            val b1 = min(a + 1, spec.ready - 1)
+            val a = floor(pos).toInt().coerceIn(0, ready - 1)
+            val b1 = min(a + 1, ready - 1)
             val k = (pos - a).toFloat().coerceIn(0f, 1f)
             for (b in 0 until bands) {
                 val v = (spec.value(a, b) * (1 - k) + spec.value(b1, b) * k).toInt().coerceIn(0, 255)
@@ -356,8 +379,165 @@ internal fun renderSpectrogram(spec: Spectrogram, viewStart: Double, pps: Double
 /** A spectrogram picture from [start] at [pps] (one column per pixel) and what it was made from. */
 internal class SpecTile(
     val image: ImageBitmap, val start: Double, val pps: Double, val viewWidth: Int,
-    val spec: Spectrogram, val progress: Int, val maxFreq: Float, val lut: IntArray,
-)
+    val spec: Spectrogram, val ready: Int, val maxFreq: Float, val lut: IntArray,
+) {
+    val end: Double get() = start + image.width / pps
+
+    fun sameLook(maxFreq: Float, lut: IntArray) = this.maxFreq == maxFreq && this.lut === lut
+
+    /** Whether frames computed after this picture was made ([progress] of them are known now) fall inside it. */
+    fun fresh(progress: Int): Boolean {
+        val fps = spec.sampleRate.toDouble() / spec.hop
+        val first = floor(start * fps).toInt()
+        val last = ceil(end * fps).toInt()
+        return min(progress, last) <= max(ready, first)
+    }
+
+    /** The share of [from]..[to] this picture covers. */
+    fun coverage(from: Double, to: Double): Double =
+        if (to <= from) 0.0 else ((min(to, end) - max(from, start)) / (to - from)).coerceIn(0.0, 1.0)
+}
+
+/**
+ * Spectrogram pictures for the timeline, made in the background (UX spec A4): no frame waits for one.
+ *
+ * The picture is wider than the view (half a view each side) and is only shifted while the view scrolls; a new one
+ * is asked for before the view reaches its edge. While the scale changes the pictures are made at the power of two
+ * below it (at most two views wide, as before), so a few of them serve a whole zoom; until the right one is there the
+ * nearest picture is drawn stretched. Once the scale rests a picture at the exact scale replaces it, the same pixels
+ * the timeline drew before. One picture is made at a time, so a fast zoom doesn't pile up work.
+ */
+internal class SpecTiles(private val scope: CoroutineScope) {
+    /** Changed when a picture is ready or the scale has come to rest; read while drawing, so only drawing is redone. */
+    val version = mutableIntStateOf(0)
+    private val tiles = ArrayList<SpecTile>()
+    private var job: Job? = null
+    /** What the running job makes. */
+    private var making: Plan? = null
+    private var settle: Job? = null
+    private var lastPps = 0.0
+    private var zoomedAt: TimeSource.Monotonic.ValueTimeMark? = null
+    /** When a picture was last made again for frames computed since (the spectrogram is still being built). */
+    private var grownAt: TimeSource.Monotonic.ValueTimeMark? = null
+    private var growWake: Job? = null
+
+    private class Plan(val spec: Spectrogram, val start: Double, val end: Double, val pps: Double, val w: Int, val maxFreq: Float, val lut: IntArray)
+
+    fun clear() {
+        job?.cancel(); job = null; making = null
+        settle?.cancel(); settle = null
+        growWake?.cancel(); growWake = null
+        tiles.clear()
+    }
+
+    /** The picture to draw for this view; asks for a better one in the background when it isn't the right one. */
+    fun pick(spec: Spectrogram, progress: Int, vs: Double, pps: Double, w: Int, maxFreq: Float, lut: IntArray): SpecTile? {
+        // a picture of another spectrogram (another file, new settings) is never shown
+        tiles.removeAll { it.spec !== spec }
+        if (pps != lastPps) {
+            // the first picture of a view is made at its scale right away
+            if (lastPps != 0.0) zoomedAt = TimeSource.Monotonic.markNow()
+            lastPps = pps
+            // a frame once the scale rests, so the exact picture is asked for even if nothing else is drawn then
+            settle?.cancel()
+            settle = scope.launch { delay(SETTLE_MS); version.intValue++ }
+        }
+        val zooming = zoomedAt.let { it != null && it.elapsedNow().inWholeMilliseconds < SETTLE_MS }
+        val target = if (zooming) 2.0.pow(floor(log2(pps))) else pps
+        val viewEnd = vs + w / pps
+        // the next picture is asked for while a quarter of a view is still left on this one
+        val keep = w / 4 / pps
+        fun suits(tPps: Double, tw: Int, tMaxFreq: Float, tLut: IntArray, start: Double, end: Double) =
+            tPps == target && tMaxFreq == maxFreq && tLut === lut && (zooming || tw == w) && start <= vs - keep && end >= viewEnd + keep
+        val suiting = tiles.filter { suits(it.pps, it.viewWidth, it.maxFreq, it.lut, it.start, it.end) }
+        var have = suiting.any { it.fresh(progress) }
+        val growing = !have && suiting.isNotEmpty()
+        if (growing) {
+            // new frames of a spectrogram being built: the picture is made again twice a second at most
+            val wait = GROW_MS - (grownAt?.elapsedNow()?.inWholeMilliseconds ?: GROW_MS)
+            if (wait > 0) {
+                have = true
+                if (growWake?.isActive != true) growWake = scope.launch { delay(wait); version.intValue++ }
+            }
+        }
+        val plan = making
+        val coming = plan != null && plan.spec === spec && suits(plan.pps, plan.w, plan.maxFreq, plan.lut, plan.start, plan.end)
+        if (plan != null && !coming) {
+            // a picture that will still show most of the view is finished; the next one is asked for when it's there
+            val useful = plan.spec === spec && plan.maxFreq == maxFreq && plan.lut === lut &&
+                (min(plan.end, viewEnd) - max(plan.start, vs)) >= (viewEnd - vs) / 2
+            if (!useful) { job?.cancel(); job = null; making = null }
+        }
+        if (!have && making == null) {
+            if (growing) grownAt = TimeSource.Monotonic.markNow()
+            val margin = w / 2
+            val start = vs - margin / pps
+            val cols = ceil((w + 2 * margin) * target / pps).toInt()
+            val ready = spec.ready
+            val p = Plan(spec, start, start + cols / target, target, w, maxFreq, lut)
+            making = p
+            job = scope.launch {
+                val img = withContext(Dispatchers.Default) {
+                    renderSpectrogram(spec, start, target, cols, maxFreq, lut, ready) { !isActive }
+                }
+                if (making === p) { making = null; job = null }
+                if (img != null) {
+                    val tile = SpecTile(img, start, target, w, spec, ready, maxFreq, lut)
+                    // the new picture replaces older ones it covers; first in the list, it wins ties
+                    tiles.removeAll { it.pps == target && it.sameLook(maxFreq, lut) && it.start >= tile.start && it.end <= tile.end }
+                    tiles.add(0, tile)
+                    // a few pictures are kept, those that suit the view best (a zoom often goes back)
+                    while (tiles.size > MAX_TILES) tiles.remove(tiles.maxBy { score(it, lastVs, lastPps, lastW, maxFreq, lut) })
+                }
+                // drawn again: with the new picture, or to ask for the one that is needed now
+                version.intValue++
+            }
+        }
+        lastVs = vs
+        lastW = w
+        return tiles.minByOrNull { score(it, vs, pps, w, maxFreq, lut) }
+    }
+
+    private var lastVs = 0.0
+    private var lastW = 0
+
+    /** Lower is better: covers the view, has the right colours, is near the scale. */
+    private fun score(t: SpecTile, vs: Double, pps: Double, w: Int, maxFreq: Float, lut: IntArray): Double =
+        (1 - t.coverage(vs, vs + w / pps)) * 20 + (if (t.sameLook(maxFreq, lut)) 0 else 10) + abs(ln(t.pps / pps))
+
+    private companion object {
+        const val SETTLE_MS = 150L
+        const val GROW_MS = 500L
+        /** Each about two views wide by the number of bands: a few MB at 1920 px. */
+        const val MAX_TILES = 3
+    }
+}
+
+/** What the timeline did, counted for tests that measure its work per frame. */
+internal object TimelineStats {
+    var compositions = 0
+    var frames = 0
+    var drawNanos = 0L
+    var textMeasures = 0
+    /** Texts laid out again although the same text in the same style was laid out before; counted while [track] is on. */
+    var textLayouts = 0
+    /** Texts laid out for the first time (a label scrolled into view, a new ruler time). */
+    var newTexts = 0
+    var track = false
+    private val paragraphs = HashSet<Any>()
+    private val texts = HashSet<Pair<String, TextStyle>>()
+    fun reset() { compositions = 0; frames = 0; drawNanos = 0; textMeasures = 0; textLayouts = 0; newTexts = 0 }
+    fun counted(r: androidx.compose.ui.text.TextLayoutResult): androidx.compose.ui.text.TextLayoutResult {
+        textMeasures++
+        // a hit in the measurer's own cache gives back the same paragraph: only new paragraphs are real layouts
+        if (track && paragraphs.add(r.multiParagraph)) {
+            if (texts.add(r.layoutInput.text.text to r.layoutInput.style)) newTexts++ else textLayouts++
+        }
+        return r
+    }
+    /** Called with the width of every spectrogram picture made (tests check which thread makes them). */
+    var onSpecRender: ((Int) -> Unit)? = null
+}
 
 internal fun niceStep(minSeconds: Double): Double {
     val steps = doubleArrayOf(0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0)
@@ -366,11 +546,15 @@ internal fun niceStep(minSeconds: Double): Double {
 
 @Composable
 fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayout: (LayoutSettings) -> Unit, modifier: Modifier = Modifier) {
+    TimelineStats.compositions++
     val c = T.c
     val density = LocalDensity.current.density
     val measurer = rememberTextMeasurer(cacheSize = 256)
-    val doc = ed.doc
-    val tierCount = ed.laneTiers()
+    // label texts, waveform and the like kept between frames (UX spec A5)
+    val cache = remember(measurer) { TimelineCache(measurer) }
+    // the body reads only the number of lanes: a dragged boundary or a moved view redraws the canvas alone (A3)
+    val tierCountState = remember(ed) { derivedStateOf { ed.laneTiers() } }
+    val tierCount = tierCountState.value
     val palette = Themes.palettes[view.palette] ?: c.spectrogram
     val colorLut = remember(palette, view.brightness, view.contrast) { lut(palette, view.brightness, view.contrast) }
     var hoverIcon by remember { mutableStateOf(PointerIcon.Default) }
@@ -381,26 +565,11 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
     val cutByLastTap = remember { mutableStateOf(false) }
     val lastWheelStep = remember { mutableStateOf(0L) }
 
-    // spectrogram image for the current view
+    // spectrogram pictures, made in the background and picked while drawing
     val spec = ed.spectrogram
-    // the picture is made wider than the view (half a view each side) and only shifted while the view scrolls or
-    // follows playback; it is made again only when the view leaves it, zooms or the spectrogram changes
-    val specTiles = remember { arrayOfNulls<SpecTile>(1) }
-    val specImage = run {
-        val progress = ed.spectrogramProgress
-        val vs = ed.viewStart
-        val pps = ed.pixelsPerSecond
-        val w = size.width
-        if (spec == null || !layout.showSpectrogram || w <= 0) { specTiles[0] = null; return@run null }
-        val old = specTiles[0]
-        if (old != null && old.spec === spec && old.progress == progress && old.pps == pps && old.viewWidth == w &&
-            old.maxFreq == view.maxFreq && old.lut === colorLut && vs >= old.start && vs + w / pps <= old.start + old.image.width / pps) return@run old
-        val margin = w / 2
-        val start = vs - margin / pps
-        renderSpectrogram(spec, start, pps, w + 2 * margin, view.maxFreq, colorLut)
-            ?.let { SpecTile(it, start, pps, w, spec, progress, view.maxFreq, colorLut) }
-            .also { specTiles[0] = it }
-    }
+    val specScope = rememberCoroutineScope()
+    val specTiles = remember(ed) { SpecTiles(specScope) }
+    DisposableEffect(specTiles) { onDispose { specTiles.clear() } }
 
     // a new file fades in instead of popping, and its spectrogram fades in once it is there (Settings → Interface →
     // Animations; at once when they are off)
@@ -412,7 +581,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
     val specMs = Motion.ms(260)
     androidx.compose.runtime.LaunchedEffect(spec != null, ed.item?.id) { if (spec != null) specAppear.animateTo(1f, androidx.compose.animation.core.tween(specMs)) }
 
-    BoxWithConstraints(modifier.background(c.laneBg).graphicsLayer { alpha = fileAppear.value }) {
+    Box(modifier.background(c.laneBg).graphicsLayer { alpha = fileAppear.value }) {
         val tierStyle = TextStyle(fontSize = (layout.labelFontSize.coerceIn(8f, 48f) + if (Platform.isMobile) 2f else 0f).sp, color = c.tierText, fontFamily = T.font)
         val smallStyle = TextStyle(fontSize = 10.sp, color = c.muted, fontFamily = T.font)
 
@@ -951,8 +1120,16 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                 size = IntSize(this.size.width.toInt(), this.size.height.toInt())
             }
             ed.setViewWidth(this.size.width)
+            val started = kotlin.time.TimeSource.Monotonic.markNow()
             val g = geom(size, density, layout, tierCount)
-            drawTimeline(ed, g, c, doc, specImage, measurer, tierStyle, smallStyle, specAppear.value)
+            // the view, the document and the pictures are read here, so changing them redraws without recomposing
+            @Suppress("UNUSED_VARIABLE") val tilesReady = specTiles.version.intValue
+            val w = size.width
+            val specImage = if (spec == null || !layout.showSpectrogram || w <= 0) { specTiles.clear(); null }
+            else specTiles.pick(spec, ed.spectrogramProgress, ed.viewStart, ed.pixelsPerSecond, w, view.maxFreq, colorLut)
+            drawTimeline(ed, g, c, ed.doc, specImage, cache, tierStyle, smallStyle, specAppear.value)
+            TimelineStats.frames++
+            TimelineStats.drawNanos += started.elapsedNow().inWholeNanoseconds
         }
         // the cursor follows the mouse and the playhead moves while playing: a separate layer, so the picture
         // under them isn't drawn again for every mouse move (that is slow on long recordings seen whole)
@@ -1036,35 +1213,41 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
         }
 
         // inline text editor
-        val editing = ed.editingText
-        val et = editing?.let { doc?.tiers?.getOrNull(it.tier) as? IntervalTier }
-        if (editing != null && et != null && editing.index < et.size) {
-            val g = geom(size, density, layout, tierCount)
-            val x0 = ((et.startOf(editing.index) - ed.viewStart) * ed.pixelsPerSecond).toFloat()
-            val x1 = ((et.endOf(editing.index) - ed.viewStart) * ed.pixelsPerSecond).toFloat()
-            // a small field over the middle of the visible part of the interval
-            val v0 = max(x0, 0f)
-            val v1 = min(x1, size.width.toFloat())
-            val w = (v1 - v0).coerceIn(64 * density, 150 * density).coerceAtMost(size.width.toFloat())
-            val x = ((v0 + v1) / 2 - w / 2).coerceIn(0f, max(0f, size.width - w))
-            InlineEditor(
-                initial = et.texts[editing.index],
-                offset = IntOffset(x.toInt(), g.tierTop(editing.tier).toInt()),
-                widthPx = w.toInt(),
-                heightPx = g.tierH.toInt(),
-                onDraft = { ed.editingDraft = editing to it },
-                onCommit = { text ->
-                    // only if it wasn't already committed elsewhere (playing, another file)
-                    if (ed.editingText == editing) {
-                        ed.editingText = null
-                        ed.setText(editing, text)
-                    }
-                },
-                onCancel = { if (ed.editingText == editing) ed.editingText = null },
-                // Enter/Esc give the keys back to the editor: Space plays the renamed phoneme
-                onKeyFinish = { ed.requestFocus() },
-            )
-        }
+        TimelineTextEditor(ed, size, density, layout, tierCount)
+    }
+}
+
+/** The field for typing a label over its interval; its own scope, so the view it follows doesn't recompose the timeline. */
+@Composable
+private fun TimelineTextEditor(ed: EditorState, size: IntSize, density: Float, layout: LayoutSettings, tierCount: Int) {
+    val editing = ed.editingText ?: return
+    val et = ed.doc?.tiers?.getOrNull(editing.tier) as? IntervalTier
+    if (et != null && editing.index < et.size) {
+        val g = geom(size, density, layout, tierCount)
+        val x0 = ((et.startOf(editing.index) - ed.viewStart) * ed.pixelsPerSecond).toFloat()
+        val x1 = ((et.endOf(editing.index) - ed.viewStart) * ed.pixelsPerSecond).toFloat()
+        // a small field over the middle of the visible part of the interval
+        val v0 = max(x0, 0f)
+        val v1 = min(x1, size.width.toFloat())
+        val w = (v1 - v0).coerceIn(64 * density, 150 * density).coerceAtMost(size.width.toFloat())
+        val x = ((v0 + v1) / 2 - w / 2).coerceIn(0f, max(0f, size.width - w))
+        InlineEditor(
+            initial = et.texts[editing.index],
+            offset = IntOffset(x.toInt(), g.tierTop(editing.tier).toInt()),
+            widthPx = w.toInt(),
+            heightPx = g.tierH.toInt(),
+            onDraft = { ed.editingDraft = editing to it },
+            onCommit = { text ->
+                // only if it wasn't already committed elsewhere (playing, another file)
+                if (ed.editingText == editing) {
+                    ed.editingText = null
+                    ed.setText(editing, text)
+                }
+            },
+            onCancel = { if (ed.editingText == editing) ed.editingText = null },
+            // Enter/Esc give the keys back to the editor: Space plays the renamed phoneme
+            onKeyFinish = { ed.requestFocus() },
+        )
     }
 }
 

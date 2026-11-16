@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
@@ -105,13 +106,150 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
+/**
+ * What the timeline keeps between frames, so moving the view costs drawing only (UX spec A5): label texts laid out
+ * once per text and style, the waveform path, dash effects, the comparison with reference tiers, problems by tier.
+ */
+internal class TimelineCache(val measurer: androidx.compose.ui.text.TextMeasurer) {
+    private val texts = HashMap<Any, androidx.compose.ui.text.TextLayoutResult>()
+
+    /**
+     * [text] laid out in [style] on one line without a width limit (a label wider than its place is cut by a clip
+     * when drawn: a limit would change with every zoom step and lay the text out again). [single] = false keeps the
+     * measurer's defaults (several lines if the text has line breaks).
+     */
+    fun text(text: String, style: TextStyle, single: Boolean = true): androidx.compose.ui.text.TextLayoutResult {
+        val key = if (single) text to style else Triple(text, style, false)
+        // a font that has loaded since makes the old layout stale
+        texts[key]?.let { if (!it.multiParagraph.intrinsics.hasStaleResolvedFonts) return it }
+        // a long session sees many ruler times: forgetting all now and then is simpler than keeping an order
+        if (texts.size >= 4096) texts.clear()
+        val r = TimelineStats.counted(
+            if (single) measurer.measure(text, style, maxLines = 1, softWrap = false) else measurer.measure(text, style),
+        )
+        texts[key] = r
+        return r
+    }
+
+    private val dashes = HashMap<Pair<Float, Float>, PathEffect>()
+    fun dash(on: Float, off: Float): PathEffect = dashes.getOrPut(on to off) { PathEffect.dashPathEffect(floatArrayOf(on, off)) }
+
+    private var problemsOf: List<Problem>? = null
+    private var problemsByTier: Map<Int, Map<Int, Problem>> = emptyMap()
+    /** Problems by tier and interval (the last one of an interval wins, as before). */
+    fun problems(list: List<Problem>): Map<Int, Map<Int, Problem>> {
+        if (list !== problemsOf) {
+            problemsOf = list
+            problemsByTier = list.groupBy { it.ref.tier }.mapValues { (_, l) -> l.associateBy { it.ref.index } }
+        }
+        return problemsByTier
+    }
+
+    /** A reference tier compared with its counterpart in [doc]: how far each boundary is, which texts differ. */
+    class RefCompare(val doc: LabelDoc, val ref: IntervalTier, val deltas: DoubleArray?, val mismatch: BooleanArray?)
+    private val compares = ArrayList<RefCompare>()
+    fun compare(doc: LabelDoc, ref: IntervalTier): RefCompare {
+        compares.firstOrNull { it.doc === doc && it.ref === ref }?.let { return it }
+        compares.removeAll { it.ref === ref || it.doc !== doc }
+        val main = mlabeler.core.check.Compare.counterpart(doc, ref)
+        return RefCompare(doc, ref, main?.let { mlabeler.core.check.Compare.boundDeltas(it, ref) },
+            main?.let { mlabeler.core.check.Compare.textMismatch(it, ref) }).also { compares += it }
+    }
+
+    val wave = WaveCache()
+}
+
+/**
+ * The waveform path for a stretch around the view, made at one scale and height and moved while the view scrolls.
+ * It is made again when the view leaves it or the scale, the height or the sound changes.
+ */
+internal class WaveCache {
+    private var audio: mlabeler.core.audio.Audio? = null
+    private var peaks: mlabeler.core.dsp.Peaks? = null
+    private var pps = 0.0
+    private var mid = 0f
+    private var half = 0f
+    private var amp = 0f
+    private var samplesMode = false
+    private var path: Path? = null
+    // peaks: pixel columns [from, to] of the whole recording at this scale, the path starting at column [from]
+    private var from = 0L
+    private var to = -1L
+    // samples: the time the path's x = 0 stands for, and the times it covers
+    private var origin = 0.0
+    private var tFrom = 0.0
+    private var tTo = -1.0
+    private val lo = FloatArray(1)
+    private val hi = FloatArray(1)
+
+    private fun same(a: mlabeler.core.audio.Audio, p: mlabeler.core.dsp.Peaks?, pps: Double, mid: Float, half: Float, amp: Float, sm: Boolean) =
+        a === audio && p === peaks && pps == this.pps && mid == this.mid && half == this.half && amp == this.amp && sm == samplesMode
+
+    private fun keep(a: mlabeler.core.audio.Audio, p: mlabeler.core.dsp.Peaks?, pps: Double, mid: Float, half: Float, amp: Float, sm: Boolean) {
+        audio = a; peaks = p; this.pps = pps; this.mid = mid; this.half = half; this.amp = amp; samplesMode = sm
+    }
+
+    /**
+     * Pixel columns for [v0]..+[w] px at [pps] (min to max of the samples under each column), and the x offset to draw
+     * the path at. Columns keep whole pixels, so the lines stay sharp; the view is placed to the nearest pixel.
+     */
+    fun peaks(a: mlabeler.core.audio.Audio, p: mlabeler.core.dsp.Peaks, v0: Double, pps: Double, w: Float, mid: Float, half: Float, amp: Float): Pair<Path, Float> {
+        val k0 = kotlin.math.round(v0 * pps).toLong()
+        val k1 = k0 + w.toLong()
+        if (!same(a, p, pps, mid, half, amp, false) || path == null || k0 < from || k1 > to) {
+            // while zooming every frame has its own scale: no columns beyond the view are made for nothing
+            val margin = if (pps != this.pps) 0L else (w / 2).toLong()
+            keep(a, p, pps, mid, half, amp, false)
+            from = k0 - margin
+            to = k1 + margin
+            val sr = a.sampleRate
+            val n = a.samples.size
+            val path = Path()
+            for (k in from..to) {
+                val s0 = (k / pps * sr).toInt()
+                val s1 = ((k + 1) / pps * sr).toInt()
+                if (s1 <= 0 || s0 >= n) continue
+                p.rangeInto(a.samples, s0, max(s1, s0 + 1), lo, hi, 0)
+                val xx = (k - from) + 0.5f
+                path.moveTo(xx, (mid - hi[0] * amp).coerceIn(mid - half, mid + half))
+                path.lineTo(xx, (mid - lo[0] * amp + 0.5f).coerceIn(mid - half, mid + half + 0.5f))
+            }
+            this.path = path
+        }
+        return path!! to (from - k0).toFloat()
+    }
+
+    /** Zoomed in: the samples joined by lines, for [v0]..+[w] px at [pps]; and the x offset to draw the path at. */
+    fun samples(a: mlabeler.core.audio.Audio, v0: Double, pps: Double, w: Float, mid: Float, half: Float, amp: Float): Pair<Path, Float> {
+        val v1 = v0 + w / pps
+        if (!same(a, null, pps, mid, half, amp, true) || path == null || v0 < tFrom || v1 > tTo) {
+            val margin = if (pps != this.pps) 0.0 else w / 2 / pps
+            keep(a, null, pps, mid, half, amp, true)
+            val sr = a.sampleRate
+            tFrom = v0 - margin
+            tTo = v1 + margin
+            origin = tFrom
+            val s0 = max(0, floor(tFrom * sr).toInt())
+            val s1 = min(a.samples.size - 1, ceil(tTo * sr).toInt() + 1)
+            val path = Path()
+            var first = true
+            for (s in s0..s1) {
+                val xx = ((s.toDouble() / sr - origin) * pps).toFloat()
+                val yy = (mid - a.samples[s] * amp).coerceIn(mid - half, mid + half)
+                if (first) { path.moveTo(xx, yy); first = false } else path.lineTo(xx, yy)
+            }
+            this.path = path
+        }
+        return path!! to ((origin - v0) * pps).toFloat()
+    }
+}
 internal fun DrawScope.drawTimeline(
     ed: EditorState,
     g: Geom,
     c: Tokens,
     doc: LabelDoc?,
     specImage: SpecTile?,
-    measurer: androidx.compose.ui.text.TextMeasurer,
+    tc: TimelineCache,
     tierStyle: TextStyle,
     smallStyle: TextStyle,
     specAlpha: Float = 1f,
@@ -138,7 +276,7 @@ internal fun DrawScope.drawTimeline(
         drawLine(c.muted.copy(alpha = if (major) 0.8f else 0.35f), Offset(xx, g.ruler - (if (major) 8 else 4) * px), Offset(xx, g.ruler), px)
         if (major && t >= 0) {
             val label = if (step < 1) formatTime(t) else formatTime(t, precise = false)
-            safeText(measurer, label, Offset(xx + 3 * px, 2 * px), smallStyle)
+            safeText(tc, label, Offset(xx + 3 * px, 2 * px), smallStyle)
         }
         t += minor
     }
@@ -154,15 +292,32 @@ internal fun DrawScope.drawTimeline(
     if (g.specBottom > g.specTop) {
         if (specImage != null) {
             val img = specImage.image
-            // the part of the (wider) picture that is in view
-            val sx = kotlin.math.round((v0 - specImage.start) * pps).toInt().coerceIn(0, img.width - 1)
-            val sw = minOf(w.toInt(), img.width - sx).coerceAtLeast(1)
-            drawImage(
-                img, srcOffset = IntOffset(sx, 0), srcSize = IntSize(sw, img.height),
-                dstOffset = IntOffset(0, g.specTop.toInt()), dstSize = IntSize(sw, (g.specBottom - g.specTop).toInt()),
-                alpha = c.laneAlpha.coerceIn(0.1f, 1f) * specAlpha.coerceIn(0f, 1f),
-                filterQuality = FilterQuality.Low,
-            )
+            val alpha = c.laneAlpha.coerceIn(0.1f, 1f) * specAlpha.coerceIn(0f, 1f)
+            val top = g.specTop.toInt()
+            val height = (g.specBottom - g.specTop).toInt()
+            val vEnd = v0 + w / pps
+            if (specImage.pps == pps && specImage.start <= v0 && specImage.end >= vEnd) {
+                // the part of the (wider) picture that is in view
+                val sx = kotlin.math.round((v0 - specImage.start) * pps).toInt().coerceIn(0, img.width - 1)
+                val sw = minOf(w.toInt(), img.width - sx).coerceAtLeast(1)
+                drawImage(
+                    img, srcOffset = IntOffset(sx, 0), srcSize = IntSize(sw, img.height),
+                    dstOffset = IntOffset(0, top), dstSize = IntSize(sw, height),
+                    alpha = alpha, filterQuality = FilterQuality.Low,
+                )
+            } else {
+                // a picture at another scale or place (the right one is being made): stretched and moved to fit the view
+                val tp = specImage.pps
+                val sx0 = floor((max(v0, specImage.start) - specImage.start) * tp).toInt().coerceIn(0, img.width - 1)
+                val sx1 = ceil((min(vEnd, specImage.end) - specImage.start) * tp).toInt().coerceIn(sx0 + 1, img.width)
+                val dx0 = kotlin.math.round(x(specImage.start + sx0 / tp)).toInt()
+                val dx1 = kotlin.math.round(x(specImage.start + sx1 / tp)).toInt()
+                if (dx1 > dx0) drawImage(
+                    img, srcOffset = IntOffset(sx0, 0), srcSize = IntSize(sx1 - sx0, img.height),
+                    dstOffset = IntOffset(dx0, top), dstSize = IntSize(dx1 - dx0, height),
+                    alpha = alpha, filterQuality = FilterQuality.Low,
+                )
+            }
         }
         if (g.overlay) {
             val dim = g.dim
@@ -182,30 +337,15 @@ internal fun DrawScope.drawTimeline(
         if (audio != null) {
             val sr = audio.sampleRate
             val samplesPerPx = sr / pps
-            val path = Path()
+            // the same waveform in both views; over the spectrogram only its opacity differs
+            val color = if (g.overlay) c.wave.copy(alpha = c.wave.alpha * g.waveFill) else c.wave
             if (samplesPerPx < 1.5) {
                 // zoomed in: connect samples
-                val s0 = max(0, floor(v0 * sr).toInt())
-                val s1 = min(audio.samples.size - 1, ceil((v0 + w / pps) * sr).toInt() + 1)
-                var first = true
-                for (s in s0..s1) {
-                    val xx = x(s.toDouble() / sr)
-                    val yy = (mid - audio.samples[s] * amp).coerceIn(mid - half, mid + half)
-                    if (first) { path.moveTo(xx, yy); first = false } else path.lineTo(xx, yy)
-                }
-                // the same waveform in both views; over the spectrogram only its opacity differs
-                drawPath(path, if (g.overlay) c.wave.copy(alpha = c.wave.alpha * g.waveFill) else c.wave, style = Stroke(1.2f * px))
+                val (path, dx) = tc.wave.samples(audio, v0, pps, w, mid, half, amp)
+                translate(left = dx) { drawPath(path, color, style = Stroke(1.2f * px)) }
             } else if (peaks != null) {
-                val cols = min(w.toInt(), max(0, endX.toInt() + 1))
-                for (col in max(0, x(0.0).toInt())..cols) {
-                    val a = ((v0 + col / pps) * sr).toInt()
-                    val b = ((v0 + (col + 1) / pps) * sr).toInt()
-                    if (b <= 0 || a >= audio.samples.size) continue
-                    val (lo, hi) = peaks.range(audio.samples, a, max(b, a + 1))
-                    path.moveTo(col + 0.5f, (mid - hi * amp).coerceIn(mid - half, mid + half))
-                    path.lineTo(col + 0.5f, (mid - lo * amp + 0.5f).coerceIn(mid - half, mid + half + 0.5f))
-                }
-                drawPath(path, if (g.overlay) c.wave.copy(alpha = c.wave.alpha * g.waveFill) else c.wave, style = Stroke(px))
+                val (path, dx) = tc.wave.peaks(audio, peaks, v0, pps, w, mid, half, amp)
+                translate(left = dx) { drawPath(path, color, style = Stroke(px)) }
             }
         }
     }
@@ -215,7 +355,7 @@ internal fun DrawScope.drawTimeline(
         if (!g.locked) drawRoundRect(c.muted.copy(alpha = 0.8f), Offset(w / 2 - 18 * px, ly - 2 * px), Size(36 * px, 4 * px), androidx.compose.ui.geometry.CornerRadius(2 * px))
     }
 
-    drawCurves(ed, g, c, measurer, smallStyle, ::x)
+    drawCurves(ed, g, c, tc, smallStyle, ::x)
 
     // shade outside the file
     if (endX < w) drawRect(c.bg.copy(alpha = 0.6f), Offset(max(0f, endX), g.ruler), Size(w - max(0f, endX), g.height - g.ruler))
@@ -240,11 +380,11 @@ internal fun DrawScope.drawTimeline(
     }
 
     if (ed.mode == Mode.Oto) {
-        drawOto(ed, g, c, measurer, smallStyle, tierStyle, ::x)
+        drawOto(ed, g, c, tc, smallStyle, tierStyle, ::x)
     } else if (doc == null) return
     if (ed.mode == Mode.Oto || doc == null) return
     val sel = ed.selection
-    val problemsByTier = ed.problems.groupBy { it.ref.tier }
+    val problemsByTier = tc.problems(ed.problems)
 
     // guide lines of the active tier across the audio area
     val guide = doc.tiers.getOrNull(ed.guideTier) as? IntervalTier
@@ -264,7 +404,7 @@ internal fun DrawScope.drawTimeline(
             if (b > 0 && a < size.width) {
                 drawRect(c.accent.copy(alpha = 0.10f), Offset(a, g.audioTop), Size(b - a, g.audioBottom - g.audioTop))
                 drawRect(c.accent.copy(alpha = 0.75f), Offset(a, g.audioTop), Size(b - a, 3 * px))
-                safeText(measurer, n.toString(), Offset(a + 3 * px, g.audioTop + 4 * px), smallStyle.copy(color = c.accent))
+                safeText(tc, n.toString(), Offset(a + 3 * px, g.audioTop + 4 * px), smallStyle.copy(color = c.accent))
             }
             i = j + 1
         }
@@ -292,8 +432,8 @@ internal fun DrawScope.drawTimeline(
                     if (selected) lw + px else lw,
                     pathEffect = (if (soundMode) lay.soundLabelStyle else c.boundStyle).let { style -> when {
                         selected || style == "solid" -> null
-                        style == "dot" -> PathEffect.dashPathEffect(floatArrayOf(lw, 2 * lw + px))
-                        else -> PathEffect.dashPathEffect(floatArrayOf(4 * px + lw, 3 * px))
+                        style == "dot" -> tc.dash(lw, 2 * lw + px)
+                        else -> tc.dash(4 * px + lw, 3 * px)
                     } },
                 )
             }
@@ -319,7 +459,7 @@ internal fun DrawScope.drawTimeline(
             val a = max(x(st), 0f)
             val b = min(x(guide.endOf(i)), w)
             if (b - a < 10 * px) continue
-            val lay = measurer.measure(text, style, maxLines = 1, softWrap = false)
+            val lay = tc.text(text, style)
             val bw = lay.size.width + 8 * px
             val bh = lay.size.height + 2 * px
             if (bw > b - a) continue
@@ -347,7 +487,7 @@ internal fun DrawScope.drawTimeline(
         clipRect(0f, top, w, bottom) {
             when (tier) {
                 is IntervalTier -> {
-                    drawIntervalTier(ed, k, tier, top, bottom, c, measurer, tierStyle, problemsByTier[k].orEmpty(), ::x, tEnd)
+                    drawIntervalTier(ed, k, tier, top, bottom, c, tc, tierStyle, problemsByTier[k].orEmpty(), ::x, tEnd)
                     // what autolabel, a plugin or undo has just changed, fading out
                     val glow = ed.changeGlow
                     if (glow > 0f) ed.changedSpans[k]?.forEach { (a, b) ->
@@ -365,7 +505,7 @@ internal fun DrawScope.drawTimeline(
                     if (p.time < v0 || p.time > tEnd) continue
                     val xx = x(p.time)
                     drawLine(c.bound, Offset(xx, top), Offset(xx, bottom), px)
-                    safeText(measurer, p.text, Offset(xx + 3 * px, top + 4 * px), tierStyle)
+                    safeText(tc, p.text, Offset(xx + 3 * px, top + 4 * px), tierStyle)
                 }
                 is NoteTier -> for ((ni, n) in tier.notes.withIndex()) {
                     if (n.end < v0 || n.start > tEnd) continue
@@ -376,18 +516,18 @@ internal fun DrawScope.drawTimeline(
                     drawRect(tierColor.copy(alpha = if (n.pitch == null) 0.08f else 0.25f), Offset(a, top + 3 * px), Size(b - a, g.tierH - 6 * px))
                     drawLine(c.bound.copy(alpha = 0.5f), Offset(a, top), Offset(a, bottom), px)
                     val label = mlabeler.core.format.NoteNames.format(n.pitch) + if (n.slur) " ~" else ""
-                    if (b - a > 24 * px) safeText(measurer, label, Offset(a + 4 * px, top + 4 * px), tierStyle.copy(fontSize = 11.sp))
+                    if (b - a > 24 * px) safeText(tc, label, Offset(a + 4 * px, top + 4 * px), tierStyle.copy(fontSize = 11.sp))
                 }
             }
             // tier name
             val name = tier.name
-            val layoutName = measurer.measure(name, tierStyle.copy(fontSize = 10.sp, color = c.muted))
+            val layoutName = tc.text(name, tierStyle.copy(fontSize = 10.sp, color = c.muted), single = false)
             drawRect(c.panel.copy(alpha = 0.85f), Offset(4 * px, bottom - layoutName.size.height - 3 * px), Size(layoutName.size.width + 6f * px, layoutName.size.height.toFloat() + 2 * px))
             drawText(layoutName, topLeft = Offset(7 * px, bottom - layoutName.size.height - 2 * px))
         }
     }
     if (doc.tiers.isNotEmpty()) drawLine(c.border, Offset(0f, g.tiersTop + g.tierH * doc.tiers.size), Offset(w, g.tiersTop + g.tierH * doc.tiers.size), px)
-    drawReferences(ed, g, c, doc, measurer, tierStyle, ::x, tEnd)
+    drawReferences(ed, g, c, doc, tc, tierStyle, ::x, tEnd)
 
     // the cursor and the playhead are drawn on their own layer (see TimelineCursor)
 }
@@ -399,9 +539,9 @@ internal fun DrawScope.drawIntervalTier(
     top: Float,
     bottom: Float,
     c: Tokens,
-    measurer: androidx.compose.ui.text.TextMeasurer,
+    tc: TimelineCache,
     style: TextStyle,
-    problems: List<Problem>,
+    problemIdx: Map<Int, Problem>,
     x: (Double) -> Float,
     tEnd: Double,
 ) {
@@ -409,7 +549,6 @@ internal fun DrawScope.drawIntervalTier(
     val sel = ed.selection
     val first = tier.indexAt(ed.viewStart).let { if (it < 0) 0 else it }
     val h = bottom - top
-    val problemIdx = problems.associateBy { it.ref.index }
     // a light tint by the kind of phoneme, in the theme's own lane colours
     val tint = ed.app.settings.layout.phonemeColors && (k == ed.doc?.phonemeTierIndex() || tier.name == mlabeler.core.format.SegUnits.TIER)
     val tintAlpha = if (c.dark) 0.11f else 0.09f
@@ -463,12 +602,10 @@ internal fun DrawScope.drawIntervalTier(
         val vb = min(b, size.width)
         val width = vb - va - 6 * px
         if (text.isNotEmpty() && width > 6 * px) {
-            val layout = measurer.measure(
-                text, style, overflow = TextOverflow.Clip, maxLines = 1, softWrap = false,
-                constraints = Constraints(maxWidth = width.toInt().coerceIn(1, 100_000)),
-            )
-            val tx = va + (vb - va - layout.size.width) / 2
-            drawText(layout, topLeft = Offset(max(va + 3 * px, tx), top + (h - layout.size.height) / 2 - 2 * px))
+            val layout = tc.text(text, style)
+            val shown = min(layout.size.width, width.toInt().coerceIn(1, 100_000))
+            val tx = va + (vb - va - shown) / 2
+            drawTextCut(layout, max(va + 3 * px, tx), top + (h - layout.size.height) / 2 - 2 * px, shown)
         }
     }
     // boundaries (dense ones thinned out when zoomed far out)
@@ -492,10 +629,18 @@ internal fun dbLabel(v: Double) = "${(20 * log10(v)).toInt()} dB"
  * Draws one line of text at [topLeft]. Measures without width limits first: drawText(measurer, String, …)
  * derives constraints from the space left in the canvas and throws when the text starts past its right edge.
  */
-internal fun DrawScope.safeText(measurer: androidx.compose.ui.text.TextMeasurer, text: String, topLeft: Offset, style: TextStyle) {
+internal fun DrawScope.safeText(tc: TimelineCache, text: String, topLeft: Offset, style: TextStyle) {
     if (text.isEmpty() || topLeft.x >= size.width || topLeft.y >= size.height) return
-    val layout = measurer.measure(text, style, maxLines = 1, softWrap = false)
-    drawText(layout, topLeft = topLeft)
+    drawText(tc.text(text, style), topLeft = topLeft)
+}
+
+/**
+ * Draws [layout] at [x], [y] cut to [shown] px wide: what a layout measured with that width limit draws, while the
+ * layout itself stays the same at every zoom (and so is laid out once).
+ */
+internal fun DrawScope.drawTextCut(layout: androidx.compose.ui.text.TextLayoutResult, x: Float, y: Float, shown: Int) {
+    if (layout.size.width <= shown) drawText(layout, topLeft = Offset(x, y))
+    else clipRect(x, y, x + shown, y + layout.size.height) { drawText(layout, topLeft = Offset(x, y)) }
 }
 
 internal fun EditorState.laneTiers() = if (mode == Mode.Oto) 0 else (doc?.tiers?.size ?: 0) + referenceTiers.size
@@ -516,7 +661,7 @@ internal val otoColors = mapOf(
 )
 
 internal fun DrawScope.drawOto(
-    ed: EditorState, g: Geom, c: Tokens, measurer: androidx.compose.ui.text.TextMeasurer,
+    ed: EditorState, g: Geom, c: Tokens, tc: TimelineCache,
     small: TextStyle, big: TextStyle, x: (Double) -> Float,
 ) {
     val px = density
@@ -530,8 +675,8 @@ internal fun DrawScope.drawOto(
         val a = ed.oto.absolute(e)
         val xx = x(a.preutterance / 1000)
         if (xx < -50 || xx > size.width + 50) continue
-        drawLine(c.muted.copy(alpha = 0.5f), Offset(xx, top), Offset(xx, bottom), px, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * px, 4 * px)))
-        safeText(measurer, e.alias, Offset(xx + 3 * px, bottom - 16 * px), small)
+        drawLine(c.muted.copy(alpha = 0.5f), Offset(xx, top), Offset(xx, bottom), px, pathEffect = tc.dash(3 * px, 4 * px))
+        safeText(tc, e.alias, Offset(xx + 3 * px, bottom - 16 * px), small)
     }
     val e = ed.oto.current() ?: return
     val a = ed.oto.dragPreview ?: ed.oto.absolute(e)
@@ -540,7 +685,7 @@ internal fun DrawScope.drawOto(
         val ra = ed.oto.absolute(r)
         for ((m, col) in otoColors) {
             val xx = x(ra.get(m) / 1000)
-            drawLine(col.copy(alpha = 0.8f), Offset(xx, top), Offset(xx, bottom), 1.5f * px, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6 * px, 5 * px)))
+            drawLine(col.copy(alpha = 0.8f), Offset(xx, top), Offset(xx, bottom), 1.5f * px, pathEffect = tc.dash(6 * px, 5 * px))
         }
     }
     val shade = Color.Black.copy(alpha = if (c.dark) 0.5f else 0.25f)
@@ -563,18 +708,18 @@ internal fun DrawScope.drawOto(
         val xx = x(a.get(m) / 1000)
         val ly = labelTop + (n % 5) * 16 * px
         drawLine(col, Offset(xx, ly + 14 * px), Offset(xx, bottom), if (m == mlabeler.core.format.OtoMarker.Preutterance) 2.5f * px else 1.5f * px)
-        val lay = measurer.measure(name, small.copy(color = col, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+        val lay = tc.text(name, small.copy(color = col, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), single = false)
         val tx = if (m == mlabeler.core.format.OtoMarker.Right) xx - lay.size.width - 3 * px else xx + 3 * px
         drawRect(c.bg.copy(alpha = 0.7f), Offset(tx - 2 * px, ly), Size(lay.size.width + 4f * px, lay.size.height.toFloat()))
         drawText(lay, topLeft = Offset(tx, ly))
     }
-    safeText(measurer, e.alias, Offset(l + 6 * px, top + 6 * px), big.copy(color = c.text))
+    safeText(tc, e.alias, Offset(l + 6 * px, top + 6 * px), big.copy(color = c.text))
 }
 
 internal val pitchColor = Color(0xFF39E1FF)
 
 /** Pitch (own lane or over the spectrogram) and power curves. */
-internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, measurer: androidx.compose.ui.text.TextMeasurer, small: TextStyle, x: (Double) -> Float) {
+internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: TimelineCache, small: TextStyle, x: (Double) -> Float) {
     val layout = ed.app.settings.layout
     val px = density
     val w = size.width
@@ -630,7 +775,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, measurer:
                     // the keys: black ones shorter, a thin line between white ones
                     if (black && row >= 2 * px) drawRect(Color(0xFF26262C), Offset(0f, yc - row / 2), Size(keyW * 0.62f, row))
                     else if (row >= 3 * px && (m % 12 == 4 || m % 12 == 11)) drawLine(Color(0xFF9A9AA2), Offset(0f, yc - row / 2), Offset(keyW, yc - row / 2), px)
-                    if (octave && row * 3 >= 11 * px) safeText(measurer, "C${m / 12 - 1}", Offset(keyW + 3 * px, yc - 7 * px), small)
+                    if (octave && row * 3 >= 11 * px) safeText(tc, "C${m / 12 - 1}", Offset(keyW + 3 * px, yc - 7 * px), small)
                 }
                 }
                 drawLine(c.border, Offset(keyW, top), Offset(keyW, bottom), px)
@@ -678,7 +823,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, measurer:
                     if (f > 0f) { val yy = y(f.toDouble()).coerceIn(top, bottom); if (penU) under.lineTo(xx, yy) else under.moveTo(xx, yy); penU = true } else penU = false
                     if (e > 0f) { val yy = y(e.toDouble()).coerceIn(top, bottom); if (penD) drawn.lineTo(xx, yy) else drawn.moveTo(xx, yy); penD = true } else penD = false
                 }
-                drawPath(under, pitchColor.copy(alpha = 0.35f), style = Stroke(px, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * px, 3 * px))))
+                drawPath(under, pitchColor.copy(alpha = 0.35f), style = Stroke(px, pathEffect = tc.dash(3 * px, 3 * px)))
                 drawPath(drawn, c.accent, style = Stroke(2.4f * px))
             }
             // notes as bars at their pitch, so they can be checked against the curve
@@ -697,7 +842,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, measurer:
                     val bh = if (over) 6 * px else max(6 * px, ((bottom - top) / (ed.pitchHi - ed.pitchLo)).toFloat() - 2 * px)
                     drawRoundRect(col.copy(alpha = if (isSel) 0.9f else 0.5f), Offset(x(n.start), yy - bh / 2), Size(x(n.end) - x(n.start), bh),
                         androidx.compose.ui.geometry.CornerRadius(2 * px))
-                    safeText(measurer, mlabeler.core.format.NoteNames.format(m), Offset(x(n.start) + 2 * px, yy - 18 * px), small.copy(color = col))
+                    safeText(tc, mlabeler.core.format.NoteNames.format(m), Offset(x(n.start) + 2 * px, yy - 18 * px), small.copy(color = col))
                 }
             }
         }
@@ -735,17 +880,18 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, measurer:
             }
             drawPath(drawn, c.accent, style = Stroke(2.2f * px))
         }
-        safeText(measurer, "dB", Offset(4 * px, top + 2 * px), small)
+        safeText(tc, "dB", Offset(4 * px, top + 2 * px), small)
     }
 }
 
 /** Reference tiers: read-only, boundaries coloured by how far they are from the edited ones. */
 internal fun DrawScope.drawReferences(
-    ed: EditorState, g: Geom, c: Tokens, doc: LabelDoc, measurer: androidx.compose.ui.text.TextMeasurer,
+    ed: EditorState, g: Geom, c: Tokens, doc: LabelDoc, tc: TimelineCache,
     style: TextStyle, x: (Double) -> Float, tEnd: Double,
 ) {
     val px = density
     val w = size.width
+    val refStyle = style.copy(color = c.muted)
     for ((n, pair) in ed.referenceTiers.withIndex()) {
         val (ri, ref) = pair
         val k = doc.tiers.size + n
@@ -754,9 +900,10 @@ internal fun DrawScope.drawReferences(
         if (top >= size.height) break
         drawRect(c.bg.copy(alpha = if (g.overlay) 0.94f else 1f), Offset(0f, top), Size(w, g.tierH))
         drawLine(c.border, Offset(0f, top), Offset(w, top), px)
-        val main = mlabeler.core.check.Compare.counterpart(doc, ref)
-        val deltas = main?.let { mlabeler.core.check.Compare.boundDeltas(it, ref) }
-        val mism = main?.let { mlabeler.core.check.Compare.textMismatch(it, ref) }
+        // counted once for each version of the document, not for every frame
+        val cmp = tc.compare(doc, ref)
+        val deltas = cmp.deltas
+        val mism = cmp.mismatch
         clipRect(0f, top, w, bottom) {
             val first = ref.indexAt(ed.viewStart).let { if (it < 0) 0 else it }
             for (i in first until ref.size) {
@@ -768,9 +915,9 @@ internal fun DrawScope.drawReferences(
                 val va = max(a, 0f)
                 val vb = min(b, size.width)
                 if (t.isNotEmpty() && vb - va > 8 * px) {
-                    val layout = measurer.measure(t, style.copy(color = c.muted), maxLines = 1, softWrap = false,
-                        constraints = Constraints(maxWidth = (vb - va - 6 * px).toInt().coerceIn(1, 100_000)))
-                    drawText(layout, topLeft = Offset(va + (vb - va - layout.size.width) / 2, top + (g.tierH - layout.size.height) / 2 - 2 * px))
+                    val layout = tc.text(t, refStyle)
+                    val shown = min(layout.size.width, (vb - va - 6 * px).toInt().coerceIn(1, 100_000))
+                    drawTextCut(layout, va + (vb - va - shown) / 2, top + (g.tierH - layout.size.height) / 2 - 2 * px, shown)
                 }
             }
             var lastX = Float.NEGATIVE_INFINITY
@@ -789,7 +936,7 @@ internal fun DrawScope.drawReferences(
                 drawLine(col, Offset(x(t), top), Offset(x(t), bottom), 1.5f * px)
             }
             val label = ed.references[ri].name + " · " + ref.name
-            val lay = measurer.measure(label, style.copy(fontSize = 10.sp, color = c.muted))
+            val lay = tc.text(label, style.copy(fontSize = 10.sp, color = c.muted), single = false)
             drawRect(c.bg.copy(alpha = 0.85f), Offset(4 * px, bottom - lay.size.height - 3 * px), Size(lay.size.width + 6 * px, lay.size.height + 2 * px))
             drawText(lay, topLeft = Offset(7 * px, bottom - lay.size.height - 2 * px))
         }
