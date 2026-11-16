@@ -904,10 +904,12 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             }
                         }
 
-                        // right click: what the mouse settings say (plays the part under the pointer by default)
+                        // right click: what the mouse settings say (plays between the nearest boundaries by default;
+                        // in oto mode between the nearest markers, or the whole entry for any other setting)
                         if (!touch && first.buttons.isSecondaryPressed) {
-                            if (ed.mode == Mode.Oto) ed.playOtoEntry()
-                            else mouseAction(ed, region, downTime, mouseFor(ed, region, Gesture.Right))
+                            val act = mouseFor(ed, region, Gesture.Right)
+                            if (ed.mode == Mode.Oto) { if (act == MouseActions.PLAY_SPAN) ed.playSpanAt(downTime) else ed.playOtoEntry() }
+                            else mouseAction(ed, region, downTime, act)
                             return@awaitEachGesture
                         }
 

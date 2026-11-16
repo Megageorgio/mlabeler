@@ -146,12 +146,22 @@ internal fun laneOf(ed: EditorState, region: Region?): Int = if (region is Regio
 
 internal fun mouseAction(ed: EditorState, region: Region?, time: Double, action: String) {
     val doc = ed.doc ?: return
+    // these two need no phoneme under the pointer, and work on any lane
+    when (action) {
+        MouseActions.CURSOR -> {
+            ed.range = null
+            ed.cursor = time.coerceIn(0.0, ed.duration)
+            if (ed.app.settings.edit.audioClickDeselects && ed.selection !is Selection.Note) ed.selection = Selection.None
+            return
+        }
+        MouseActions.PLAY_SPAN -> return ed.playSpanAt(time)
+    }
     val k = laneOf(ed, region)
     if (k >= doc.tiers.size) {
         // a comparison lane: only listening makes sense there
         val ref = ed.referenceTiers.getOrNull(k - doc.tiers.size)?.second ?: return
         val i = ref.indexAt(time)
-        if (i >= 0 && action != MouseActions.NONE) ed.play(ref.startOf(i), ref.endOf(i), loop = false)
+        if (i >= 0 && action != MouseActions.NONE && action != MouseActions.DESELECT) ed.play(ref.startOf(i), ref.endOf(i), loop = false)
         return
     }
     val tier = doc.tiers.getOrNull(k) as? IntervalTier
@@ -172,6 +182,7 @@ internal fun mouseAction(ed: EditorState, region: Region?, time: Double, action:
         MouseActions.SPLIT -> ed.splitAt(time, k, askName = false, playLeft = ed.app.settings.edit.cutPlay)
         MouseActions.SPLIT_NAME -> ed.splitAt(time, k, askName = true, playLeft = ed.app.settings.edit.cutPlay)
         MouseActions.DELETE -> ref?.let { ed.selectInterval(it, reveal = false); ed.deleteSelected() }
+        else -> Unit
     }
 }
 

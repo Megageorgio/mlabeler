@@ -2682,6 +2682,29 @@ class EditorState(
         }
     }
 
+    /**
+     * Plays between the nearest boundaries around [time]: of every label lane (so a word boundary counts as well as
+     * a phoneme one), or in oto mode between the nearest markers of the entry; outside them, the whole entry.
+     */
+    fun playSpanAt(time: Double) {
+        if (mode == Mode.Oto) {
+            val e = oto.current() ?: return
+            val a = oto.absolute(e)
+            val marks = listOf(a.left, a.overlap, a.preutterance, a.consonant, a.right).map { it / 1000 }
+            val lo = marks.filter { it <= time }.maxOrNull()
+            val hi = marks.filter { it > time }.minOrNull()
+            return if (lo == null || hi == null) playOtoEntry() else play(lo, hi, loop = false)
+        }
+        val tiers = doc?.tiers?.filterIsInstance<IntervalTier>().orEmpty()
+        var lo = 0.0
+        var hi = duration
+        for (t in tiers) for (b in t.bounds) {
+            if (b <= time && b > lo) lo = b
+            if (b > time && b < hi) hi = b
+        }
+        if (hi > lo) play(lo, hi, loop = false)
+    }
+
     fun playFromCursor() {
         if (playing) stop()
         play(cursor ?: playhead ?: viewStart, duration)

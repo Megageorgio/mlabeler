@@ -1057,8 +1057,10 @@ object MouseTitles {
     fun action(id: String): String = when (id) {
         mlabeler.app.state.MouseActions.NONE -> L("Nothing", "Ничего")()
         mlabeler.app.state.MouseActions.SELECT -> L("Select", "Выбрать")()
+        mlabeler.app.state.MouseActions.CURSOR -> L("Place the cursor", "Поставить курсор")()
         mlabeler.app.state.MouseActions.DESELECT -> L("Clear the selection", "Снять выделение")()
         mlabeler.app.state.MouseActions.PLAY -> L("Play the phoneme", "Проиграть фонему")()
+        mlabeler.app.state.MouseActions.PLAY_SPAN -> L("Play between the nearest boundaries (oto: markers)", "Проиграть между ближайшими границами (в oto — маркерами)")()
         mlabeler.app.state.MouseActions.PLAY_FROM -> L("Play from here", "Воспроизвести отсюда")()
         mlabeler.app.state.MouseActions.RENAME -> L("Rename", "Переименовать")()
         mlabeler.app.state.MouseActions.SPLIT -> L("Add a boundary", "Поставить границу")()

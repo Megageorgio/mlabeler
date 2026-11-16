@@ -156,19 +156,22 @@ data class EditSettings(
     val tools: Boolean = true,
 )
 
-/** What mouse gestures do, on label lanes and on the waveform/spectrogram. Values are [MouseActions] ids. */
+/**
+ * What mouse gestures do, on label lanes and on the waveform/spectrogram. Values are [MouseActions] ids.
+ * A plain click never changes the labels (UX spec B1): it selects or places the cursor; renaming is a double click.
+ */
 @Serializable
 data class MouseSettings(
     /** A plain click on a label lane / on the audio: select, split, play… */
-    val tierClick: String = MouseActions.RENAME,
-    val audioClick: String = MouseActions.PLAY_FROM,
+    val tierClick: String = MouseActions.SELECT,
+    val audioClick: String = MouseActions.CURSOR,
     val tierDouble: String = MouseActions.RENAME,
-    val tierRight: String = MouseActions.PLAY_FROM,
+    val tierRight: String = MouseActions.PLAY,
     val tierMiddle: String = MouseActions.DESELECT,
     val tierCtrl: String = MouseActions.PLAY_FROM,
     val tierAlt: String = MouseActions.DESELECT,
-    val audioDouble: String = MouseActions.SPLIT_NAME,
-    val audioRight: String = MouseActions.PLAY,
+    val audioDouble: String = MouseActions.SELECT,
+    val audioRight: String = MouseActions.PLAY_SPAN,
     val audioMiddle: String = MouseActions.DESELECT,
     val audioCtrl: String = MouseActions.PLAY_FROM,
     val audioAlt: String = MouseActions.DESELECT,
@@ -179,14 +182,19 @@ data class MouseSettings(
 object MouseActions {
     const val NONE = "none"
     const val SELECT = "select"
+    /** Places the cursor there and clears the selection; plays nothing. */
+    const val CURSOR = "cursor"
     const val PLAY = "play"
     const val PLAY_FROM = "play-from"
+    /** Plays from the nearest boundary (of any label lane) before the pointer to the nearest one after it; in oto
+     *  mode between the nearest markers of the entry. */
+    const val PLAY_SPAN = "play-span"
     const val RENAME = "rename"
     const val SPLIT = "split"
     const val SPLIT_NAME = "split-name"
     const val DELETE = "delete"
     const val DESELECT = "deselect"
-    val all = listOf(NONE, SELECT, DESELECT, PLAY, PLAY_FROM, RENAME, SPLIT, SPLIT_NAME, DELETE)
+    val all = listOf(NONE, SELECT, CURSOR, DESELECT, PLAY, PLAY_SPAN, PLAY_FROM, RENAME, SPLIT, SPLIT_NAME, DELETE)
 }
 
 @Serializable
