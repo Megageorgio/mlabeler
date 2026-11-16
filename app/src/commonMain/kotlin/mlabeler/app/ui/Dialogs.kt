@@ -647,9 +647,9 @@ private fun SettingsPage(app: AppState, section: Section, modifier: Modifier, fo
             Section.View -> { st -> st.copy(scale = dScale, font = "", layout = dL.copy(showFiles = st.layout.showFiles, showInspector = st.layout.showInspector,
                 filesWidth = st.layout.filesWidth, inspectorWidth = st.layout.inspectorWidth)) }
             Section.Spectrogram -> { st -> st.copy(view = dV) }
-            Section.Editing -> { st -> st.copy(edit = dE.copy(tool = st.edit.tool, tools = st.edit.tools, cutAskName = st.edit.cutAskName, cutPlay = st.edit.cutPlay,
+            Section.Editing -> { st -> st.copy(edit = dE.copy(tools = st.edit.tools, cutAskName = st.edit.cutAskName, cutPlay = st.edit.cutPlay,
                 playOnDrag = st.edit.playOnDrag, newFormat = st.edit.newFormat)) }
-            Section.Mouse -> { st -> st.copy(mouse = mlabeler.app.state.MouseSettings(), edit = st.edit.copy(tool = dE.tool, tools = dE.tools, cutAskName = dE.cutAskName,
+            Section.Mouse -> { st -> st.copy(mouse = mlabeler.app.state.MouseSettings(), edit = st.edit.copy(tools = dE.tools, cutAskName = dE.cutAskName,
                 cutPlay = dE.cutPlay, playOnDrag = dE.playOnDrag, selectAfterDrag = dE.selectAfterDrag, audioClickDeselects = dE.audioClickDeselects)) }
             Section.Checks -> { st -> st.copy(checks = dC) }
             Section.Toolkit -> { st -> st.copy(toolkit = mlabeler.app.state.ToolkitSettings(lastModel = st.toolkit.lastModel,
@@ -1028,22 +1028,10 @@ object MouseTitles {
     val page = L("Mouse", "Мышь")
     val tool = L("Clicks", "Щелчки")
     val click = L("Click", "Щелчок")
-    val toolsOn = L("Mouse tools (scissors, hand, play) — keys 1–4 and a toolbar button",
-        "Инструменты мыши (ножницы, рука, проигрывание) — клавиши 1–4 и кнопка на панели")
-    val toolsOff = L("Off: the left button always works as the cursor. Right and middle clicks keep their own actions below.",
-        "Выключены: левая кнопка всегда работает как курсор. У правой и средней кнопок остаются свои действия ниже.")
-    val cursor = L("Cursor: click selects, drag moves (1)", "Курсор: щелчок выбирает, перетаскивание двигает (1)")
-    val cut = L("Scissors: click adds a boundary (2)", "Ножницы: щелчок ставит границу (2)")
-    val pan = L("Hand: dragging scrolls (3)", "Рука: перетаскивание прокручивает (3)")
-    val playTool = L("Play: a click plays the phoneme (4)", "Проигрывание: щелчок воспроизводит фонему (4)")
-    val cutOnLanes = L("Scissors cut on label lanes too (otherwise clicks there do what is set below)",
-        "Ножницы режут и на полосах разметки (иначе щелчки там выполняют действия, заданные ниже)")
     val wheel = L("Mouse wheel", "Колесо мыши")
     val wheelScroll = L("Scrolls through time (Ctrl+wheel zooms)", "Прокручивает по времени (Ctrl+колесо — масштаб)")
     val wheelPhonemes = L("Steps through phonemes, Space plays the chosen one (Shift+wheel scrolls)",
         "Переходит по фонемам, пробел воспроизводит выбранную (Shift+колесо — прокрутка)")
-    val toolHint = L("Near a boundary both tools drag it. Shift+click and dragging over the audio select a part in both.",
-        "Рядом с границей оба инструмента её перемещают. Shift+щелчок и перетаскивание по звуку выделяют фрагмент в обоих.")
     val askName = L("Type the name of the new part right away", "Сразу вводить название новой части")
     val playIt = L("Play the part before a new boundary", "Проигрывать часть перед новой границей")
     val leftHint = L("Near a boundary a press always drags it; Shift+click and dragging over the audio select a part. Each click below can be set to select, split, play and more.",

@@ -135,15 +135,10 @@ data class EditSettings(
     val boundaryOwner: String = "end",
     /** Space while playing starts again instead of stopping. */
     val spaceRestarts: Boolean = false,
-    /** Mouse tool: "cursor" (click selects, drag moves boundaries), "cut" (click adds a boundary),
-     *  "pan" (dragging scrolls), "play" (click plays the phoneme, a selection plays when let go). */
-    val tool: String = "cursor",
     /** After adding a boundary with the mouse: type the name of the new part right away. */
     val cutAskName: Boolean = true,
     /** After adding a boundary with the mouse: play the part before it. */
     val cutPlay: Boolean = true,
-    /** Scissors cut on label lanes too (otherwise only over the audio; clicks on labels select and rename). */
-    val cutOnLanes: Boolean = false,
     /** After moving a boundary, select the phoneme it belongs to (Space then plays it). */
     val selectAfterDrag: Boolean = true,
     /** A click on the waveform or spectrogram removes the phoneme selection (Space then plays from the cursor). */
@@ -156,12 +151,10 @@ data class EditSettings(
     val keepZoom: Boolean = true,
     /** Save every N seconds when there are changes; 0 = off. */
     val autosaveSeconds: Int = 0,
-    /** Mouse tools 1–4 (cursor, scissors, hand, play); off = the cursor always. */
+    /** Left from the mouse tools (gone: what a click does is set per gesture in [MouseSettings], scissors are
+     *  the split command); still part of saved work environments, so it stays readable. */
     val tools: Boolean = true,
-) {
-    /** Tool modes are gone: what a click does is set per gesture in [MouseSettings]. */
-    val activeTool: String get() = "cursor"
-}
+)
 
 /** What mouse gestures do, on label lanes and on the waveform/spectrogram. Values are [MouseActions] ids. */
 @Serializable

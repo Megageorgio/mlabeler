@@ -562,7 +562,6 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
     val layoutState = rememberUpdatedState(layout)
     val onLayoutState = rememberUpdatedState(onLayout)
     val lastTap = remember { mutableStateOf(Triple(0L, Offset.Zero, 0)) }
-    val cutByLastTap = remember { mutableStateOf(false) }
     val lastWheelStep = remember { mutableStateOf(0L) }
 
     // spectrogram pictures, made in the background and picked while drawing
@@ -958,8 +957,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             return@awaitEachGesture
                         }
                         val bound = if (ed.mode == Mode.Oto) null else hitBound(ed, g, region, down.position.x, grab)
-                        val panTool = ed.app.settings.edit.activeTool == "pan" && !touch
-                        val pan = first.buttons.isTertiaryPressed || region == Region.Ruler || panTool
+                        val pan = first.buttons.isTertiaryPressed || region == Region.Ruler
 
                         if (bound != null && !pan) {
                             // drag a boundary
@@ -1069,8 +1067,6 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                 chg.consume()
                             }
                         }
-                        // the play tool plays what was just selected
-                        if (dragged && selecting && ed.app.settings.edit.activeTool == "play") ed.range?.let { (a, b) -> ed.play(a, b) }
                         if (!dragged) {
                             // a tap or click
                             val (t0, p0, n0) = lastTap.value
@@ -1084,18 +1080,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                 first.buttons.isTertiaryPressed -> mouseAction(ed, region, downTime, mouseFor(ed, region, Gesture.Middle))
                                 ctrl -> mouseAction(ed, region, downTime, mouseFor(ed, region, Gesture.Ctrl))
                                 mods.isAltPressed -> mouseAction(ed, region, downTime, mouseFor(ed, region, Gesture.Alt))
-                                // scissors: every click is a cut (two quick cuts are not a double click)
-                                double && ed.app.settings.edit.activeTool != "cut" -> mouseAction(ed, region, downTime, mouseFor(ed, region, Gesture.Double))
-                                ed.app.settings.edit.activeTool == "play" && !touch -> {
-                                    if (region is Region.Tier || (region == Region.Wave || region == Region.Spec) && ed.range == null) playUnder(ed, region, downTime)
-                                }
-                                ed.app.settings.edit.activeTool == "cut" && !touch && !mods.isShiftPressed && isLabelLane(ed, region) &&
-                                    (region !is Region.Tier || ed.app.settings.edit.cutOnLanes) -> {
-                                    val e = ed.app.settings.edit
-                                    ed.splitAt(downTime, laneOf(ed, region), askName = e.cutAskName, playLeft = e.cutPlay)
-                                    cutByLastTap.value = true
-                                    return@awaitEachGesture
-                                }
+                                double -> mouseAction(ed, region, downTime, mouseFor(ed, region, Gesture.Double))
                                 // a plain click set to do something else than selecting (split, play…)
                                 !touch && !mods.isShiftPressed && mouseFor(ed, region, Gesture.Click).let { it != null && it != MouseActions.SELECT } -> {
                                     val action = mouseFor(ed, region, Gesture.Click)!!
@@ -1109,9 +1094,8 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                     }
                                     mouseAction(ed, region, downTime, action)
                                 }
-                                else -> onTap(ed, region, downTime, double && ed.app.settings.edit.activeTool != "cut", touch, mods.isShiftPressed)
+                                else -> onTap(ed, region, downTime, double, touch, mods.isShiftPressed)
                             }
-                            cutByLastTap.value = false
                         }
                     }
                 },

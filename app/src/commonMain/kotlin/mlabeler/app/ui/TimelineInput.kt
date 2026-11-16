@@ -144,9 +144,6 @@ internal fun mouseFor(ed: EditorState, region: Region?, g: Gesture): String {
 /** Interval tier the pointer works on: the lane under it, or the guide tier over the audio. */
 internal fun laneOf(ed: EditorState, region: Region?): Int = if (region is Region.Tier) region.index else ed.guideTier
 
-internal fun isLabelLane(ed: EditorState, region: Region?): Boolean =
-    ed.doc?.tiers?.getOrNull(laneOf(ed, region)) is IntervalTier
-
 internal fun mouseAction(ed: EditorState, region: Region?, time: Double, action: String) {
     val doc = ed.doc ?: return
     val k = laneOf(ed, region)
