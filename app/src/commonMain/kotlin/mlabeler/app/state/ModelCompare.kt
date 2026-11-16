@@ -112,8 +112,7 @@ class ModelComparison(private val ed: EditorState) {
                     progress = fileT.format(n + 1, files.size, f.name)
                     val isOpen = f.id == open?.id
                     val a: Audio = if (isOpen && ed.audio != null) ed.audio!! else withContext(Dispatchers.Default) {
-                        val bytes = ed.workspace.fs.read(f.audioPath)
-                        if (Wav.isWav(bytes)) Wav.decode(bytes) else Platform.decodeAudio(f.audioPath) ?: error(S.unsupportedAudio())
+                        AudioFiles.read(ed.workspace.fs, f.audioPath)
                     }
                     val labels = if (isOpen) ed.doc else runCatching { withContext(Dispatchers.Default) { ed.workspace.readLabels(f, a.duration) } }.getOrNull()
                     val ref = labels?.let { d -> d.tiers.getOrNull(d.phonemeTierIndex()) as? IntervalTier }

@@ -439,8 +439,7 @@ class OtoState(private val ed: EditorState, private val app: AppState) {
                     parsed[name] = syl.joinToString(" ") { s -> s.text }
                     if (syl.isEmpty()) { errors += "$name: no syllables"; continue }
                     val audio = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        val bytes = ed.workspace.fs.read(it.audioPath)
-                        if (mlabeler.core.audio.Wav.isWav(bytes)) mlabeler.core.audio.Wav.decode(bytes) else mlabeler.app.Platform.decodeAudio(it.audioPath)
+                        AudioFiles.readOrNull(ed.workspace.fs, it.audioPath)
                     } ?: error("Unsupported audio")
                     if (aligner == null) {
                         val timings = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {

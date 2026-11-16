@@ -125,6 +125,8 @@ fun RecorderScreen(app: AppState, rec: RecorderState) {
     val focus = remember { FocusRequester() }
     var editing by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    // Android's Back stops a take first (it is kept), then leaves the recorder
+    mlabeler.app.SystemBack { if (rec.recording) rec.stop() else app.closeRecorder() }
     LaunchedEffect(rec) {
         kotlinx.coroutines.delay(150)
         runCatching { focus.requestFocus() }

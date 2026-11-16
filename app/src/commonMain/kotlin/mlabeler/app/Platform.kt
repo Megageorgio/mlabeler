@@ -41,7 +41,8 @@ expect object Platform {
 expect fun imageFromArgb(width: Int, height: Int, pixels: IntArray): ImageBitmap
 
 /** A PNG, JPEG, WebP… picture from its file bytes, or null. */
-expect fun decodeImage(bytes: ByteArray): ImageBitmap?
+/** [maxSide]: the longest side needed; where the platform can, a bigger picture is decoded at a fraction of its size. */
+expect fun decodeImage(bytes: ByteArray, maxSide: Int = Int.MAX_VALUE): ImageBitmap?
 
 /**
  * This image, made ready to be drawn many times over: drawing it then no longer copies its pixels each time
@@ -89,3 +90,23 @@ expect fun builtinAsset(path: String): ByteArray?
 
 /** Web edition's project importer; native editions use their folder picker. */
 expect fun openBrowserImport()
+
+/**
+ * The system Back action (Android's back button and gesture): while [enabled], it runs [onBack] instead of leaving
+ * the app. The innermost one shown wins (an open dialog before the screen under it). Nothing elsewhere.
+ */
+@Composable
+expect fun SystemBack(enabled: Boolean = true, onBack: () -> Unit)
+
+/** Where audio output reports a failure that happened away from the caller (on its own thread). */
+object PlaybackProblems {
+    var report: ((Throwable) -> Unit)? = null
+}
+
+/** Whether the app is on screen; background work that only keeps the view fresh waits while it isn't. */
+object AppVisibility {
+    private val state = androidx.compose.runtime.mutableStateOf(true)
+    var foreground: Boolean
+        get() = state.value
+        set(v) { state.value = v }
+}

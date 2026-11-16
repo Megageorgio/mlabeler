@@ -38,6 +38,11 @@ object QuickLabel {
     private val lock = Mutex()
     private var model: Mcfl? = null
 
+    /** Lets go of the model when the system is short of memory (it is read again when next used). */
+    fun release() {
+        if (lock.tryLock()) try { model = null } finally { lock.unlock() }
+    }
+
     /** The model, read once (a few MB); null when this build has none. */
     suspend fun model(): Mcfl? = lock.withLock {
         model ?: withContext(Dispatchers.Default) {

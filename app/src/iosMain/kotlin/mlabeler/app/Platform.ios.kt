@@ -55,14 +55,47 @@ actual object Platform {
 actual val resizeHorizontalIcon: PointerIcon = PointerIcon.Hand
 
 actual class AudioOut actual constructor() {
+    // The engine and its player are kept between plays (they are only stopped): dragging the playhead plays a
+    // short piece every few dozen milliseconds, and building an engine for each one cost latency and native memory.
     private var engine: AVAudioEngine? = null
     private var node: AVAudioPlayerNode? = null
+    private var engineRate = 0.0
+    private var playing = false
     private var start = 0
     private var length = 0
     private var loopMode = false
     private var sampleRate = 44100.0
     private var generation = 0L
     private var observer: NSObjectProtocol? = null
+
+    /** The kept engine at [rate], made again when the rate differs or the system changed the audio route. */
+    private fun engineFor(rate: Double): Pair<AVAudioEngine, AVAudioPlayerNode> {
+        val e0 = engine
+        val p0 = node
+        if (e0 != null && p0 != null && engineRate == rate) return e0 to p0
+        dropEngine()
+        val format = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 1u)
+        val e = AVAudioEngine()
+        val p = AVAudioPlayerNode()
+        e.attachNode(p)
+        e.connect(p, e.mainMixerNode, format)
+        engine = e
+        node = p
+        engineRate = rate
+        // a new route (headphones, Bluetooth) stops the engine and changes its formats: it is built anew next time
+        observer = AppleAudioSession.watch(e) { if (engine === e) { stop(); dropEngine() } }
+        return e to p
+    }
+
+    private fun dropEngine() {
+        AppleAudioSession.unwatch(observer)
+        observer = null
+        node?.stop()
+        engine?.stop()
+        node = null
+        engine = null
+        engineRate = 0.0
+    }
 
     actual fun play(audio: Audio, from: Int, to: Int, loop: Boolean) {
         stop()
@@ -72,20 +105,17 @@ actual class AudioOut actual constructor() {
         val run = ++generation
         try {
         AppleAudioSession.acquire(this, recording = false) { if (generation == run) stop() }
+        val (e, p) = engineFor(audio.sampleRate.toDouble())
         val format = AVAudioFormat(standardFormatWithSampleRate = audio.sampleRate.toDouble(), channels = 1u)
-        val e = AVAudioEngine()
-        engine = e
-        val p = AVAudioPlayerNode()
-        node = p
-        e.attachNode(p)
-        e.connect(p, e.mainMixerNode, format)
-        e.prepare()
-        checkAppleAudio("Start playback") { e.startAndReturnError(it) }
+        if (!e.running) {
+            e.prepare()
+            checkAppleAudio("Start playback") { e.startAndReturnError(it) }
+        }
         start = from
         length = n
         loopMode = loop
         sampleRate = audio.sampleRate.toDouble()
-        observer = AppleAudioSession.watch(e) { if (engine === e && generation == run) stop() }
+        playing = true
         // Bound native memory even when playing a long recording. Keep three chunks queued to avoid gaps.
         var cursor = from
         fun enqueue() {
@@ -108,23 +138,22 @@ actual class AudioOut actual constructor() {
         }
         repeat(3) { enqueue() }
         p.play()
-        } catch (e: Exception) { stop(); throw e }
+        } catch (e: Exception) { stop(); dropEngine(); throw e }
     }
 
     actual fun stop() {
         generation++
-        AppleAudioSession.unwatch(observer)
-        observer = null
+        playing = false
+        // stopping the player drops what it had queued; the engine stops too, so nothing runs while silent
         node?.stop()
         engine?.stop()
-        node = null
-        engine = null
         AppleAudioSession.release(this)
     }
 
-    actual val isPlaying: Boolean get() = node != null
+    actual val isPlaying: Boolean get() = playing
 
     actual fun position(): Int {
+        if (!playing) return -1
         val p = node ?: return -1
         val nodeTime = p.lastRenderTime ?: return -1
         val t = p.playerTimeForNodeTime(nodeTime) ?: return -1
@@ -134,7 +163,7 @@ actual class AudioOut actual constructor() {
         return start + pos
     }
 
-    actual fun release() = stop()
+    actual fun release() { stop(); dropEngine() }
 }
 
 @Composable

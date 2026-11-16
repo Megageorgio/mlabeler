@@ -18,6 +18,10 @@ internal object AppleAudioSession {
     private data class Owner(val recording: Boolean, val stop: () -> Unit)
     private val owners = mutableMapOf<Any, Owner>()
     private val observers = mutableListOf<NSObjectProtocol>()
+    private var active = false
+    private var activeCategory: String? = null
+    /** Bumped to call off a deactivation that is waiting. */
+    private var idleTicket = 0L
 
     fun acquire(owner: Any, recording: Boolean, stop: () -> Unit) {
         observeInterruptions()
@@ -31,8 +35,21 @@ internal object AppleAudioSession {
 
     private fun configure() {
         val session = AVAudioSession.sharedInstance()
+        val ticket = ++idleTicket
         if (owners.isEmpty()) {
-            checkAppleAudio("Deactivate audio") { session.setActive(false, it) }
+            // let go of the audio a moment later: short previews one after another (dragging the playhead) would
+            // otherwise switch the session off and on each time, which is slow and can fail as "busy"
+            if (!active) return
+            platform.darwin.dispatch_after(
+                platform.darwin.dispatch_time(platform.darwin.DISPATCH_TIME_NOW, 1_500_000_000L),
+                platform.darwin.dispatch_get_main_queue(),
+            ) {
+                if (ticket == idleTicket && owners.isEmpty() && active) {
+                    active = false
+                    // other apps' audio (music) may go on again
+                    runCatching { checkAppleAudio("Deactivate audio") { session.setActive(false, withOptions = AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation, error = it) } }
+                }
+            }
             return
         }
         val recording = owners.values.any { it.recording }
@@ -41,7 +58,11 @@ internal object AppleAudioSession {
             session.setCategory(category, withOptions = if (recording)
                 AVAudioSessionCategoryOptionDefaultToSpeaker or AVAudioSessionCategoryOptionAllowBluetooth else 0uL, error = it)
         }
-        checkAppleAudio("Activate audio") { session.setActive(true, it) }
+        if (!active || activeCategory != category) {
+            checkAppleAudio("Activate audio") { session.setActive(true, it) }
+            active = true
+            activeCategory = category
+        }
     }
 
     private fun observeInterruptions() {
@@ -49,9 +70,10 @@ internal object AppleAudioSession {
         val center = NSNotificationCenter.defaultCenter
         observers += center.addObserverForName(AVAudioSessionInterruptionNotification, null, NSOperationQueue.mainQueue) { n ->
             // InterruptionType.began = 1. Do not resume recording without the user's action.
-            if ((n?.userInfo?.get(AVAudioSessionInterruptionTypeKey) as? NSNumber)?.longLongValue == 1L) stopAll()
+            // the system deactivated the session: it is activated again by the next play or take
+            if ((n?.userInfo?.get(AVAudioSessionInterruptionTypeKey) as? NSNumber)?.longLongValue == 1L) { active = false; stopAll() }
         }
-        observers += center.addObserverForName(AVAudioSessionMediaServicesWereResetNotification, null, NSOperationQueue.mainQueue) { stopAll() }
+        observers += center.addObserverForName(AVAudioSessionMediaServicesWereResetNotification, null, NSOperationQueue.mainQueue) { active = false; stopAll() }
     }
 
     private fun stopAll() {

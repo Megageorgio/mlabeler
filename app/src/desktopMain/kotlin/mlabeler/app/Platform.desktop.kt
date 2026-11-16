@@ -79,7 +79,8 @@ actual object Platform {
         p.waitFor()
         if (bytes.size < 44) return null
         // ffmpeg writes an unknown data size when piping; patch it to the real length
-        val fixed = bytes.copyOf()
+        // (in place: the piped file is not needed afterwards, so it isn't copied)
+        val fixed = bytes
         val dataAt = String(fixed, 0, minOf(fixed.size, 200), Charsets.ISO_8859_1).indexOf("data")
         if (dataAt > 0) {
             val n = fixed.size - dataAt - 8

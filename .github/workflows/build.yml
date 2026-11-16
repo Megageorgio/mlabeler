@@ -39,21 +39,30 @@ jobs:
         env:
           MLABELER_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           MLABELER_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      # the APK for every phone keeps its old name (the program updates itself from it); beside it come smaller ones
+      # with one processor family: armeabi-v7a for older 32-bit phones, arm64-v8a for most, x86_64 for emulators
       - run: |
           V=$(grep '^app.version=' gradle.properties | cut -d= -f2)
-          mv app/build/outputs/apk/release/*.apk "app/build/outputs/apk/release/mLabeler-$V-android.apk"
+          OUT=app/build/outputs/apk/release
+          mv "$OUT/app-universal-release.apk" "$OUT/mLabeler-$V-android.apk"
+          for ABI in armeabi-v7a arm64-v8a x86_64; do
+            mv "$OUT/app-$ABI-release.apk" "$OUT/mLabeler-$V-android-$ABI.apk"
+          done
+          ls -l "$OUT"/*.apk
       # the certificate the APK is signed with, for comparing with the key; a release without the key is refused,
       # since an APK signed by a temporary key cannot be updated later
       - name: Signature
         run: |
-          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SIGNER=$(find "$SDK/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -1)
-          echo "APK: $APK"
-          echo "apksigner: ${SIGNER:-not found in $SDK/build-tools}"
-          if [ -n "$SIGNER" ]; then "$SIGNER" verify --print-certs "$APK" | grep -E "certificate (DN|SHA-256)" || echo "::warning::apksigner could not read the signature"; fi
           AAPT=$(find "$SDK/build-tools" -name aapt -type f | sort -V | tail -1)
-          "$AAPT" dump permissions "$APK" | grep -F 'android.permission.INTERNET'
+          echo "apksigner: ${SIGNER:-not found in $SDK/build-tools}"
+          for APK in app/build/outputs/apk/release/*.apk; do
+            echo "APK: $APK"
+            if [ -n "$SIGNER" ]; then "$SIGNER" verify --print-certs "$APK" | grep -E "certificate (DN|SHA-256)" || echo "::warning::apksigner could not read the signature"; fi
+            "$AAPT" dump permissions "$APK" | grep -F 'android.permission.INTERNET'
+            "$AAPT" dump badging "$APK" | grep -E "^(sdkVersion|native-code)"
+          done
           if [ -z "$KEYSTORE_B64" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
             echo "::error::No signing key (secret ANDROID_KEYSTORE_BASE64): the release APK would be signed with a temporary key"
             exit 1

@@ -115,7 +115,7 @@ fun SegmentDialog(app: AppState) {
                                 fs.mkdirs(Paths.parent(path))
                                 fs.write(path, w.slice((a * w.sampleRate).toInt(), (b * w.sampleRate).toInt()))
                                 if (niao) {
-                                    val part = mlabeler.core.audio.Wav.decode(fs.read(path))
+                                    val part = fs.open(path).use { s -> mlabeler.core.audio.Wav.decode(s) }
                                     mlabeler.core.format.NiaoNiao.auto(part.samples, part.sampleRate)
                                         ?.let { mlabeler.core.format.NiaoNiao.measure(it, part.samples, part.sampleRate) }
                                         ?.let { fs.write(Paths.withExt(path, "inf"), it.write().encodeToByteArray()) }

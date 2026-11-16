@@ -78,7 +78,11 @@ actual val PlatformFs: FileSystem = object : FileSystem {
     }
     override fun list(path: String): List<String> =
         (fm.contentsOfDirectoryAtPath(path, null) ?: emptyList<Any?>()).map { Paths.join(path, it.toString()) }
-    override fun read(path: String): ByteArray = fm.contentsAtPath(path)?.toByteArray() ?: error("Cannot read $path")
+    // the NSData is let go at once (not at the end of the run loop), so a recording isn't held twice
+    override fun read(path: String): ByteArray = kotlinx.cinterop.autoreleasepool {
+        fm.contentsAtPath(path)?.toByteArray()
+    } ?: error("Cannot read $path")
+    override fun open(path: String): ByteSource = PosixSource(path, size(path))
     override fun write(path: String, bytes: ByteArray) {
         mkdirs(Paths.parent(path))
         check(bytes.toNSData().writeToFile(path, atomically = true)) { "Cannot write $path. Check available storage and file access." }
@@ -92,4 +96,15 @@ actual val PlatformFs: FileSystem = object : FileSystem {
         ((fm.attributesOfItemAtPath(path, null)?.get(NSFileSize)) as? NSNumber)?.longLongValue ?: 0L
     override fun lastModified(path: String): Long =
         (((fm.attributesOfItemAtPath(path, null)?.get(NSFileModificationDate)) as? NSDate)?.timeIntervalSince1970?.times(1000))?.toLong() ?: 0L
+}
+
+/** A file read with stdio, a piece at a time. */
+private class PosixSource(path: String, override val length: Long) : ByteSource {
+    private val file = platform.posix.fopen(path, "rb") ?: error("Cannot read $path")
+    override fun read(buf: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        val n = buf.usePinned { platform.posix.fread(it.addressOf(off), 1u, len.toULong(), file) }.toInt()
+        return if (n <= 0) -1 else n
+    }
+    override fun close() { platform.posix.fclose(file) }
 }

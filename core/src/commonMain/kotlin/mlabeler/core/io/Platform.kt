@@ -46,6 +46,49 @@ fun decodeGuess(bytes: ByteArray, fallback: String = "Shift_JIS"): Pair<String, 
     return decodeText(bytes, fallback) to fallback
 }
 
+/** Bytes read in order, a piece at a time (a long recording is decoded without holding all of its file). */
+interface ByteSource : AutoCloseable {
+    /** Total length in bytes, or -1 when unknown. */
+    val length: Long
+    /** Reads up to [len] bytes into [buf] at [off]; the count read, or -1 at the end. */
+    fun read(buf: ByteArray, off: Int, len: Int): Int
+}
+
+/** Reads until [len] bytes are in or the end comes; the count read. */
+fun ByteSource.readFully(buf: ByteArray, off: Int, len: Int): Int {
+    var n = 0
+    while (n < len) {
+        val r = read(buf, off + n, len - n)
+        if (r <= 0) break
+        n += r
+    }
+    return n
+}
+
+/** Skips [count] bytes; the count skipped. */
+fun ByteSource.skip(count: Long, scratch: ByteArray = ByteArray(8192)): Long {
+    var left = count
+    while (left > 0) {
+        val r = read(scratch, 0, minOf(left, scratch.size.toLong()).toInt())
+        if (r <= 0) break
+        left -= r
+    }
+    return count - left
+}
+
+class ByteArraySource(private val bytes: ByteArray) : ByteSource {
+    private var pos = 0
+    override val length: Long get() = bytes.size.toLong()
+    override fun read(buf: ByteArray, off: Int, len: Int): Int {
+        if (pos >= bytes.size) return -1
+        val n = minOf(len, bytes.size - pos)
+        bytes.copyInto(buf, off, pos, pos + n)
+        pos += n
+        return n
+    }
+    override fun close() = Unit
+}
+
 /** Minimal file system used by the app: paths are platform strings with '/' or '\' separators. */
 interface FileSystem {
     fun exists(path: String): Boolean
@@ -53,6 +96,8 @@ interface FileSystem {
     /** Children of a directory (full paths), unsorted. */
     fun list(path: String): List<String>
     fun read(path: String): ByteArray
+    /** [path] for reading piece by piece; file systems that can't stream read it whole. */
+    fun open(path: String): ByteSource = ByteArraySource(read(path))
     fun write(path: String, bytes: ByteArray)
     fun mkdirs(path: String)
     fun size(path: String): Long

@@ -143,7 +143,8 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "pw.msan.mlabeler"
-        minSdk = 26
+        // Android 7.0 and newer: older phones still in use run it too (QuickJS needs 23, Compose 21)
+        minSdk = 24
         targetSdk = 36
         versionCode = if (playBuild) playVersionCode!! else versionCodeOf(appVersion)
         versionName = appVersion
@@ -168,6 +169,18 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
+    // Besides the APK for every phone, smaller ones with the native code of one processor family only: armeabi-v7a
+    // is for older 32-bit phones, arm64-v8a for most others, x86_64 for emulators and Chromebooks.
+    // (-Pandroid.universalOnly=true builds just the one for every phone. Play bundles are split by Play itself.)
+    val universalOnly = providers.gradleProperty("android.universalOnly").orNull == "true"
+    splits {
+        abi {
+            isEnable = !playBuild && !universalOnly
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86_64")
+            isUniversalApk = true
         }
     }
     sourceSets["main"].assets.srcDir("builtin")

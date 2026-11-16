@@ -51,6 +51,14 @@ private val noMic = L("No access to the microphone", "Нет доступа к �
 private val trimmed = L("Only the selected part is kept; the previous take is in .mlabeler/takes", "Оставлен только выделенный фрагмент; прежний дубль — в .mlabeler/takes")
 private val cutDone = L("The selected part is cut out; the previous take is in .mlabeler/takes", "Выделенный фрагмент вырезан; прежний дубль — в .mlabeler/takes")
 private val micError = L("Recording failed: {0}", "Не удалось записать: {0}")
+private val silentMic = L(
+    "The microphone gives no sound at all. Check that it is connected and chosen as the input, and that mLabeler may use it.",
+    "Микрофон не даёт никакого звука. Проверьте, что он подключён и выбран для ввода и что mLabeler разрешён доступ к нему.",
+)
+private val silentMicMac = L(
+    "The microphone gives no sound at all. On a Mac, allow mLabeler in System Settings → Privacy & Security → Microphone, then start the take again.",
+    "Микрофон не даёт никакого звука. На Mac разрешите mLabeler в Системных настройках → Конфиденциальность и безопасность → Микрофон и начните дубль заново.",
+)
 
 /** Recording samples from a list (reclist) into a folder, one WAV per line. */
 class RecorderState(val folder: String, private val app: AppState, private val scope: CoroutineScope) {
@@ -271,7 +279,7 @@ class RecorderState(val folder: String, private val app: AppState, private val s
     private fun loadTake() {
         val n = current
         stopPlayback()
-        useTake(if (n != null && fs.exists(pathOf(n))) runCatching { Wav.decode(fs.read(pathOf(n))) }.getOrNull() else null)
+        useTake(if (n != null && fs.exists(pathOf(n))) runCatching { fs.open(pathOf(n)).use { s -> Wav.decode(s) } }.getOrNull() else null)
     }
 
     private var pitchJob: Job? = null
@@ -289,6 +297,9 @@ class RecorderState(val folder: String, private val app: AppState, private val s
             if (take === a) takePitch = c
         }
     }
+
+    /** The last moments of input for the live pitch (reused: it is filled many times a second). */
+    private val pitchBuf = FloatArray(2048)
 
     /** Input from the microphone: level, the scrolling picture and the pitch. Runs on the audio thread. */
     private fun onInput(chunk: FloatArray, sr: Int) {
@@ -317,8 +328,9 @@ class RecorderState(val folder: String, private val app: AppState, private val s
 
     private fun liveNow(sr: Int): Float {
         val n = ring.size
-        val m = 2048
-        val buf = FloatArray(m) { ring[(ringPos + n - m + it) % n] }
+        val m = pitchBuf.size
+        val buf = pitchBuf
+        for (i in 0 until m) buf[i] = ring[(ringPos + n - m + i) % n]
         val c = mlabeler.core.dsp.Pitch.yin(buf, sr, hop = 1.0, fmin = 65.0, fmax = 1100.0)
         val hz = c.values.lastOrNull { it > 0f } ?: 0f
         return if (hz > 0f) mlabeler.core.dsp.Pitch.hzToMidi(hz.toDouble()).toFloat() else 0f
@@ -344,7 +356,7 @@ class RecorderState(val folder: String, private val app: AppState, private val s
         val sink = chunks
         // click track with a count-in, mixed with the guide when there is one
         val guide = s.guide.takeIf { it.isNotEmpty() }?.let { g ->
-            runCatching { Wav.decode(fs.read(Paths.join(folder, g))) }.getOrNull()
+            runCatching { fs.open(Paths.join(folder, g)).use { s -> Wav.decode(s) } }.getOrNull()
         }
         val click = if (s.bpm > 0) clickTrack(sr, s.bpm, s.countInBeats, s.maxSeconds) else null
         val mix = when {
@@ -375,8 +387,12 @@ class RecorderState(val folder: String, private val app: AppState, private val s
         }
         recording = true
         captureMonitor = scope.launch {
+            // macOS hands an app it may not use the microphone pure zeros instead of an error: told once
+            var silentFor = 0
             while (recording) {
                 delay(100)
+                if (level == 0f) silentFor++ else silentFor = -1_000_000
+                if (silentFor == 20) app.message((if (mlabeler.app.Platform.isMac) silentMicMac else silentMic)(), error = true)
                 if (!input.isRecording) {
                     app.message(micError.format("Audio input was interrupted"), error = true)
                     stop(interactive = false)

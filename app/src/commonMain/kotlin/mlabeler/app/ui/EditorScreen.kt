@@ -94,10 +94,19 @@ fun EditorScreen(app: AppState, ed: EditorState) {
     // audio added to or removed from the folder (by a file manager, a recorder…) shows up without reopening it
     LaunchedEffect(ed) {
         while (true) {
-            kotlinx.coroutines.delay(3000)
+            kotlinx.coroutines.delay(if (mlabeler.app.Platform.isMobile) 5000 else 3000)
+            // not while the app is in the background (on a phone that is battery, and a folder of documents asks
+            // the system once per file)
+            if (!mlabeler.app.AppVisibility.foreground) continue
             val changed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { ed.workspace.audioChanged() }.getOrDefault(false) }
             if (changed) ed.rescan()
         }
+    }
+    // Android's Back: ends typing a label first, then goes back to the start screen (asking about unsaved labels
+    // when they aren't saved on switching) instead of closing the app with them
+    mlabeler.app.SystemBack {
+        if (ed.editingText != null) ed.finishEditing()
+        else if (!mlabeler.app.AppInfo.WEB) app.leaveFolderThen { app.closeFolder() }
     }
     LaunchedEffect(app.settings.layout.showFormants, ed.audio) { if (app.settings.layout.showFormants) ed.ensureFormants() }
     // speed or loop changed while playing: apply at once

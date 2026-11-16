@@ -353,6 +353,12 @@ internal fun renderSpectrogram(spec: Spectrogram, viewStart: Double, pps: Double
     return imageFromArgb(widthPx, h, pixels)
 }
 
+/** A spectrogram picture from [start] at [pps] (one column per pixel) and what it was made from. */
+internal class SpecTile(
+    val image: ImageBitmap, val start: Double, val pps: Double, val viewWidth: Int,
+    val spec: Spectrogram, val progress: Int, val maxFreq: Float, val lut: IntArray,
+)
+
 internal fun niceStep(minSeconds: Double): Double {
     val steps = doubleArrayOf(0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0)
     return steps.firstOrNull { it >= minSeconds } ?: 600.0
@@ -377,9 +383,23 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
 
     // spectrogram image for the current view
     val spec = ed.spectrogram
-    val specImage = remember(spec, ed.spectrogramProgress, ed.viewStart, ed.pixelsPerSecond, size.width, view.maxFreq, colorLut, layout.showSpectrogram) {
-        if (spec == null || !layout.showSpectrogram) null
-        else renderSpectrogram(spec, ed.viewStart, ed.pixelsPerSecond, size.width, view.maxFreq, colorLut)
+    // the picture is made wider than the view (half a view each side) and only shifted while the view scrolls or
+    // follows playback; it is made again only when the view leaves it, zooms or the spectrogram changes
+    val specTiles = remember { arrayOfNulls<SpecTile>(1) }
+    val specImage = run {
+        val progress = ed.spectrogramProgress
+        val vs = ed.viewStart
+        val pps = ed.pixelsPerSecond
+        val w = size.width
+        if (spec == null || !layout.showSpectrogram || w <= 0) { specTiles[0] = null; return@run null }
+        val old = specTiles[0]
+        if (old != null && old.spec === spec && old.progress == progress && old.pps == pps && old.viewWidth == w &&
+            old.maxFreq == view.maxFreq && old.lut === colorLut && vs >= old.start && vs + w / pps <= old.start + old.image.width / pps) return@run old
+        val margin = w / 2
+        val start = vs - margin / pps
+        renderSpectrogram(spec, start, pps, w + 2 * margin, view.maxFreq, colorLut)
+            ?.let { SpecTile(it, start, pps, w, spec, progress, view.maxFreq, colorLut) }
+            .also { specTiles[0] = it }
     }
 
     // a new file fades in instead of popping, and its spectrogram fades in once it is there (Settings → Interface →

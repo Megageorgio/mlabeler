@@ -100,7 +100,7 @@ private fun cut(ed: EditorState, wanted: String, mode: Int, folder: String, prog
     for ((k, item) in ed.items.withIndex()) {
         progress(k)
         if (item.labelPath == null) continue
-        val audio: Audio = runCatching { Wav.decode(fs.read(item.audioPath)) }.getOrNull() ?: continue
+        val audio: Audio = runCatching { fs.open(item.audioPath).use { s -> Wav.decode(s) } }.getOrNull() ?: continue
         val doc = runCatching { ed.workspace.readLabels(item, audio.duration) }.getOrNull() ?: continue
         val tier = doc.tiers.getOrNull(doc.phonemeTierIndex()) as? IntervalTier ?: continue
         for (run in runs) {

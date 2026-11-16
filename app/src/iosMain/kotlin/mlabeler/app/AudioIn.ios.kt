@@ -36,14 +36,19 @@ actual class AudioIn actual constructor() {
             val target = AVAudioFormat(standardFormatWithSampleRate = sampleRate.toDouble(), channels = 1u)
             val converter = AVAudioConverter(fromFormat = format, toFormat = target)
                 ?: error("Cannot convert microphone audio")
+            // one output buffer for every callback (made bigger when needed), not a new one ~40 times a second
+            var converted: AVAudioPCMBuffer? = null
             input.installTapOnBus(0u, 1024u, format) { buffer, _ ->
                 val b = buffer ?: return@installTapOnBus
                 if (generation != run || b.frameLength == 0u) return@installTapOnBus
-                try {
+                // the audio thread has no pool of its own: what the converter hands back is let go every callback
+                autoreleasepool { try {
                     val capacity = ceil(b.frameLength.toDouble() * sampleRate / format.sampleRate).toUInt() + 64u
-                    val converted = AVAudioPCMBuffer(pCMFormat = target, frameCapacity = capacity)
+                    val out = converted?.takeIf { it.frameCapacity >= capacity }
+                        ?: AVAudioPCMBuffer(pCMFormat = target, frameCapacity = maxOf(capacity, 4096u)).also { converted = it }
+                    out.frameLength = 0u
                     var supplied = false
-                    val status = converter.convertToBuffer(converted, error = null) { _, inputStatus ->
+                    val status = converter.convertToBuffer(out, error = null) { _, inputStatus ->
                         if (supplied) {
                             inputStatus?.pointed?.value = AVAudioConverterInputStatus_NoDataNow
                             null
@@ -54,13 +59,13 @@ actual class AudioIn actual constructor() {
                         }
                     }
                     check(status != AVAudioConverterOutputStatus_Error) { "Microphone conversion failed" }
-                    val n = converted.frameLength.toInt()
-                    val ch = converted.floatChannelData?.get(0)
+                    val n = out.frameLength.toInt()
+                    val ch = out.floatChannelData?.get(0)
                     if (n > 0 && ch != null) onChunk(FloatArray(n) { ch[it] })
                 } catch (_: Exception) {
                     // Never throw through an Objective-C audio callback.
                     NSOperationQueue.mainQueue.addOperationWithBlock { if (generation == run) stop() }
-                }
+                } }
             }
             tapInstalled = true
             e.prepare()

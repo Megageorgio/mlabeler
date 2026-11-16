@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -29,6 +30,11 @@ data class Message(val text: String, val error: Boolean, val id: Long) {
     val hasDetails: Boolean get() = text.trim().contains('\n') || text.length > 160 || text.trimEnd().endsWith(":")
 }
 
+private val playbackFailedT = mlabeler.app.i18n.L(
+    "The sound couldn't be played: {0}. Check the output device and try again.",
+    "Не удалось воспроизвести звук: {0}. Проверьте устройство вывода и попробуйте ещё раз.",
+)
+private const val SETTINGS_DELAY = 500L
 private val dropOnlyAudio = mlabeler.app.i18n.L("Drop a recording or a folder", "Перетащите запись или папку")
 private val dropOtherAudio = mlabeler.app.i18n.L("Turn on other audio formats in Settings → General to open these", "Чтобы открывать такие файлы, включите другие форматы в Настройках → Общие")
 
@@ -142,8 +148,7 @@ class AppState(private val scope: CoroutineScope) {
         scope.launch {
             runCatching {
                 val a = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    val bytes = mlabeler.core.io.PlatformFs.read(path)
-                    if (mlabeler.core.audio.Wav.isWav(bytes)) mlabeler.core.audio.Wav.decode(bytes) else Platform.decodeAudio(path)
+                    AudioFiles.readOrNull(mlabeler.core.io.PlatformFs, path)
                 } ?: return@launch
                 val p = donePlayer ?: mlabeler.app.AudioOut().also { donePlayer = it }
                 p.stop()
@@ -277,6 +282,10 @@ class AppState(private val scope: CoroutineScope) {
         Lang.current = settings.language.ifEmpty { Platform.systemLanguage }.let { l -> if (Lang.available.any { it.first == l }) l else "en" }
         if (settings.setupDone) updater.checkAtStart()
         followPresence(scope)
+        // a failure on the audio thread is told here (it used to go only to the system log)
+        mlabeler.app.PlaybackProblems.report = { e ->
+            scope.launch { message(playbackFailedT.format(e.message ?: e.toString()), error = true) }
+        }
     }
 
     /** Shows the report of a crash of the previous run (once). */
@@ -292,7 +301,57 @@ class AppState(private val scope: CoroutineScope) {
         settings = s
         if (s.language.isNotEmpty()) Lang.current = s.language
         if (formatsChanged) { applyAudioFormats(s); editor?.rescan() }
-        AppSettings.save(s)
+        saveSettingsLater()
+    }
+
+    // Settings reach the disk SETTINGS_DELAY ms after the last change, off the UI thread (drags change them on every
+    // move); [flushSettings] writes at once when the program closes or goes to the background.
+    private var settingsVersion = 0
+    private var savedSettingsVersion = 0
+    private var settingsSave: Job? = null
+    private var settingsWriting = false
+    private var flushAfterWrite = false
+
+    private fun saveSettingsLater() {
+        settingsVersion++
+        // a write under way looks again when it ends
+        if (settingsWriting) return
+        settingsSave?.cancel()
+        settingsSave = scope.launch { delay(SETTINGS_DELAY); writeSettings() }
+    }
+
+    private suspend fun writeSettings() {
+        val v = settingsVersion
+        if (v == savedSettingsVersion) return
+        val s = settings
+        settingsWriting = true
+        try {
+            // not cancelled halfway: two writes of the file at once would spoil it
+            withContext(NonCancellable + Dispatchers.Default) { AppSettings.save(s) }
+            savedSettingsVersion = maxOf(savedSettingsVersion, v)
+        } finally {
+            settingsWriting = false
+            // asked to write while this one ran (the program closing): at once, even when the scope is gone
+            if (flushAfterWrite) flushSettingsNow()
+        }
+        if (savedSettingsVersion != settingsVersion) settingsSave = scope.launch { delay(SETTINGS_DELAY); writeSettings() }
+    }
+
+    /** Writes the settings now if a change is still waiting (after a write already under way). */
+    suspend fun flushSettings() {
+        if (settingsWriting) settingsSave?.join()
+        flushSettingsNow()
+    }
+
+    /** [flushSettings] without waiting: with a write under way, the rest is written right after it. */
+    private fun flushSettingsNow() {
+        if (settingsWriting) { flushAfterWrite = true; return }
+        flushAfterWrite = false
+        settingsSave?.cancel()
+        settingsSave = null
+        if (settingsVersion == savedSettingsVersion) return
+        AppSettings.save(settings)
+        savedSettingsVersion = settingsVersion
     }
 
     private fun applyAudioFormats(s: AppSettings) {
@@ -302,6 +361,26 @@ class AppState(private val scope: CoroutineScope) {
     /** Bumped when the user's environment files change, so lists reload. */
     var environmentsVersion by mutableStateOf(0)
         private set
+
+    private var userEnvironments: List<EnvironmentEntry>? = null
+    private var userEnvironmentsVersion = -1
+
+    /**
+     * The environments for lists and menus: the user's files are read again only when [environmentsVersion]
+     * changes or after [refreshEnvironments], never while composing on every change of the labels.
+     */
+    fun environments(): List<EnvironmentEntry> {
+        val version = environmentsVersion
+        val user = userEnvironments?.takeIf { userEnvironmentsVersion == version }
+            ?: Environments.user().also { userEnvironments = it; userEnvironmentsVersion = version }
+        // built-ins are made here: their titles follow the language
+        return Environments.builtIns() + user
+    }
+
+    /** The user's environment files may have changed outside the program: read them when next asked (a menu opens). */
+    fun refreshEnvironments() {
+        userEnvironments = null
+    }
 
     fun applyEnvironment(id: String) {
         val e = Environments.byId(id) ?: return
@@ -325,7 +404,10 @@ class AppState(private val scope: CoroutineScope) {
     var errorDetails by mutableStateOf<String?>(null)
 
     fun message(text: String, error: Boolean = false) {
-        val m = Message(text, error, ++counter)
+        // messages name the undo key as Ctrl+Z: shown as it really is here (⌘Z on a Mac, or the user's own key)
+        val undoKey = mlabeler.app.ui.Commands.undo.keyLabel
+        val shown = if (undoKey.isNotEmpty() && undoKey != "Ctrl+Z") text.replace("Ctrl+Z", undoKey) else text
+        val m = Message(shown, error, ++counter)
         message = m
         messageJob?.cancel()
         // an error with more to read stays until it is closed
@@ -438,6 +520,9 @@ class AppState(private val scope: CoroutineScope) {
         }
         runCatching { PlatformFs.list(dir) }.getOrDefault(emptyList()).forEach { wipe(it) }
         mlabeler.app.ui.Keymap.load(emptyMap())
+        // a waiting write would bring the deleted settings back
+        settingsSave?.cancel()
+        savedSettingsVersion = settingsVersion
         settings = AppSettings()
         Lang.current = Platform.systemLanguage.let { l -> if (Lang.available.any { it.first == l }) l else "en" }
         runCatching { mlabeler.app.theme.ThemeFiles.load(dir) }
@@ -469,10 +554,17 @@ class AppState(private val scope: CoroutineScope) {
         val karaokeSaved = karaoke?.awaitSaves() != false
         val lyricsSaved = karaoke?.let { !it.dirty || it.save() } != false
         workTimer.flush()
-        if (!saveEditor) return recordingSaved && karaokeSaved && lyricsSaved
-        val ed = editor ?: return recordingSaved && karaokeSaved && lyricsSaved
-        val editorSaved = ed.savePendingChanges()
-        return recordingSaved && karaokeSaved && lyricsSaved && editorSaved
+        val othersSaved = recordingSaved && karaokeSaved && lyricsSaved
+        val ed = editor.takeIf { saveEditor }
+        val editorSaved = ed?.savePendingChanges() != false
+        flushSettings()
+        return othersSaved && editorSaved
+    }
+
+    /** Called when the system asks the app to use less memory (a phone running low). */
+    fun trimMemory() {
+        editor?.trimMemory()
+        QuickLabel.release()
     }
 
     fun close(stopToolkit: Boolean = true): Boolean {
@@ -480,6 +572,7 @@ class AppState(private val scope: CoroutineScope) {
         recorder?.close()
         if (karaoke?.close() == false) return false
         if (editor?.saveAllOnClose() == false) return false
+        flushSettingsNow()
         if (stopToolkit) toolkit.close()
         updater.onExit()
         return true

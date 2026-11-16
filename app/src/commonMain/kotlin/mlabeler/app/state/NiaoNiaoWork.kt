@@ -19,8 +19,7 @@ import mlabeler.core.oto.OtoPhonemes
 // NiaoNiao voicebanks: the marks of each recording in its .inf, measuring, packing into voice.d and inf.d, oto.ini.
 
 private suspend fun EditorState.readAudio(f: Item): Audio = withContext(Dispatchers.Default) {
-    val bytes = workspace.fs.read(f.audioPath)
-    if (Wav.isWav(bytes)) Wav.decode(bytes) else Platform.decodeAudio(f.audioPath) ?: error(S.unsupportedAudio())
+    AudioFiles.read(workspace.fs, f.audioPath)
 }
 
 private fun EditorState.infPath(f: Item) = Paths.withExt(f.audioPath, "inf")

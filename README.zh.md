@@ -15,7 +15,8 @@
   Python 和模型都保存在程序文件夹中，不会向其他任何位置写入文件（可放在 U 盘或单独的磁盘上；工具包和模型占用数 GB）；
 - **macOS**：`.dmg`；
 - **Linux**：适用于 Debian 和 Ubuntu 的 `.deb`，或适用于任何发行版的 `.tar.gz`（解压后运行 `bin/mLabeler`）；
-- **Android**：`.apk`；
+- **Android**：`-android.apk` 适用于所有手机；另有仅含一种处理器架构的较小 APK：`-android-armeabi-v7a.apk` 适用于较旧的
+  32 位手机，`-android-arm64-v8a.apk` 适用于大多数其他手机；
 - **iOS**：未签名的 `.ipa`（见下文）。
 
 ### 系统要求
@@ -25,7 +26,7 @@
 | Windows | Windows 10 或 11，64 位；`.zip` 版本也可通过 `mLabeler (Windows 7, 8.1).cmd` 在 7 SP1 和 8.1 上运行（实验性，不含工具包） |
 | macOS | macOS 12 或更高版本，搭载 Apple 芯片（M1 及更新）的 Mac |
 | Linux | 较新的 64 位（x86-64）发行版 |
-| Android | Android 8.0 或更高版本 |
+| Android | Android 7.0 或更高版本（内存为 2 GB 的手机建议打开约 10 分钟以内的录音） |
 | iOS / iPadOS | iOS 15 或更高版本：iPhone 6s、iPhone SE（第一代）及更新机型；iPad（第五代）、iPad Air 2、iPad mini 4 及更新机型 |
 
 自动标注（工具包）需要一台运行 Windows 10+、macOS 或 Linux 的电脑。手机和平板可以使用同一网络中电脑上的工具包。

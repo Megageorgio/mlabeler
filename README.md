@@ -16,7 +16,8 @@ Ready builds for every platform are on the [Releases](https://github.com/Megageo
   is written anywhere else (a USB stick or a separate disk will do; the toolkit and models take several gigabytes);
 - **macOS** — `.dmg`;
 - **Linux** — `.deb` for Debian and Ubuntu, or a `.tar.gz` for any distribution (unpack and run `bin/mLabeler`);
-- **Android** — `.apk`;
+- **Android** — `-android.apk` suits every phone; beside it are smaller APKs for one processor family:
+  `-android-armeabi-v7a.apk` for older 32-bit phones, `-android-arm64-v8a.apk` for most others;
 - **iOS** — unsigned `.ipa` (see below).
 
 ### System requirements
@@ -26,7 +27,7 @@ Ready builds for every platform are on the [Releases](https://github.com/Megageo
 | Windows | Windows 10 or 11, 64-bit; the `.zip` builds also run on 7 SP1 and 8.1 through `mLabeler (Windows 7, 8.1).cmd` (experimental, without the toolkit) |
 | macOS | macOS 12 or newer, a Mac with Apple Silicon (M1 or newer) |
 | Linux | a current 64-bit (x86-64) distribution |
-| Android | Android 8.0 or newer |
+| Android | Android 7.0 or newer (on phones with 2 GB of memory, recordings up to about 10 minutes long) |
 | iOS / iPadOS | iOS 15 or newer: iPhone 6s, iPhone SE (1st generation) and newer; iPad (5th generation), iPad Air 2, iPad mini 4 and newer |
 
 Automatic labelling (the toolkit) needs a computer with Windows 10+, macOS or Linux. Phones and tablets can use the

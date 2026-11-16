@@ -124,6 +124,9 @@ fun FolderBrowser(start: String, onPick: (String) -> Unit, onCancel: () -> Unit)
     }
     val folders = remember(entries) { entries.filter { PlatformFs.isDirectory(it) }.sortedWith(compareBy(naturalOrder()) { Paths.name(it).lowercase() }) }
     val audioCount = remember(entries) { entries.count { Paths.ext(it) in AUDIO_EXTENSIONS } }
+    // Android's Back goes up a folder, as in a file manager; at the top of a place it closes the browser
+    val atTop = Paths.parent(dir).isEmpty() || Paths.parent(dir) == dir || Platform.places().any { it.second == dir }
+    mlabeler.app.SystemBack { if (atTop) onCancel() else dir = Paths.parent(dir).ifEmpty { "/" } }
     Column(Modifier.fillMaxSize().themeBackground().windowInsetsPadding(mlabeler.app.ui.screenInsets())) {
         Row(Modifier.fillMaxWidth().height(52.dp).background(c.panel).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Icons.back, S.cancel()) { onCancel() }

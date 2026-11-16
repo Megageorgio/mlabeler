@@ -22,17 +22,24 @@ import mlabeler.app.state.playOtoNote
 import mlabeler.app.state.phonemesFromWords
 import mlabeler.app.state.quickLabel
 
-/** A key combination. "Ctrl" is Cmd on macOS. */
+/** Apple keyboards: Cmd stands for Ctrl (on an iPad keyboard, Ctrl works too). */
+internal val appleKeys: Boolean get() = Platform.isMac || Platform.name == "iOS"
+
+/** A key combination. "Ctrl" is Cmd on macOS and on an iPad keyboard. */
 data class Chord(val key: Key, val ctrl: Boolean = false, val shift: Boolean = false, val alt: Boolean = false) {
     fun matches(e: KeyEvent): Boolean {
-        val ctrlDown = if (Platform.isMac) e.isMetaPressed else e.isCtrlPressed
+        val ctrlDown = when {
+            Platform.isMac -> e.isMetaPressed
+            appleKeys -> e.isMetaPressed || e.isCtrlPressed
+            else -> e.isCtrlPressed
+        }
         return e.key == key && ctrlDown == ctrl && e.isShiftPressed == shift && e.isAltPressed == alt
     }
 
     fun label(): String = buildString {
-        if (ctrl) append(if (Platform.isMac) "⌘" else "Ctrl+")
-        if (alt) append(if (Platform.isMac) "⌥" else "Alt+")
-        if (shift) append(if (Platform.isMac) "⇧" else "Shift+")
+        if (ctrl) append(if (appleKeys) "⌘" else "Ctrl+")
+        if (alt) append(if (appleKeys) "⌥" else "Alt+")
+        if (shift) append(if (appleKeys) "⇧" else "Shift+")
         append(keyName(key))
     }
 }

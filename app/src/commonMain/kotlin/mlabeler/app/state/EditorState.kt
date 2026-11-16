@@ -60,6 +60,10 @@ private val dropOtherAudio = L("Turn on other audio formats in Settings → Gene
 private val removedInRange = L("Boundaries removed in the selected part: {0}", "Удалено границ в выделенном фрагменте: {0}")
 private val queueEmpty = L("Type the phonemes first", "Сначала впишите фонемы")
 private val queueNoPlace = L("Select a part or a phoneme to fill", "Выделите фрагмент или фонему для заполнения")
+private val tooLongForMemory = L(
+    "the recording is too long for the memory of this device; cut it into parts on a computer (“Cut into segments…”)",
+    "запись слишком длинная для памяти этого устройства; разрежьте её на части на компьютере («Нарезка на сегменты…»)",
+)
 private val grouped = L("Phonemes are grouped into notes (the words tier)", "Фонемы сгруппированы по нотам (слой words)")
 
 class EditorState(
@@ -88,9 +92,24 @@ class EditorState(
     // ---------- f0 drawn by hand (piano roll) ----------
 
     /** Hand-drawn f0 over the analysed one (Hz, NaN = not changed; 0 = unvoiced), same frames as [pitch]. */
-    var f0Edits by mutableStateOf<FloatArray?>(null)
-        private set
+    var f0Edits: FloatArray?
+        get() { f0Rev; return f0State }
+        private set(v) { f0State = v; f0Owned = null }
+    private var f0State by mutableStateOf<FloatArray?>(null)
+    /** Bumped when a stroke changes [f0Edits] in place (a stroke doesn't copy the whole array on every move). */
+    private var f0Rev by mutableIntStateOf(0)
+    /** The array the current stroke made for itself and may change in place. */
+    private var f0Owned: FloatArray? = null
     private val f0Undo = ArrayDeque<FloatArray?>()
+
+    private fun f0ForStroke(size: Int): FloatArray {
+        val cur = f0State
+        if (cur != null && cur === f0Owned) return cur
+        return (cur?.copyOf() ?: FloatArray(size) { Float.NaN }).also { f0State = it; f0Owned = it }
+    }
+
+    private var pitchCurveCache: Triple<Any, Any?, mlabeler.core.dsp.Curve>? = null
+    private var pitchCurveRev = -1
     /** Drawing f0 with the mouse in the pitch lane instead of selecting. */
     var f0Pencil by mutableStateOf(false)
     /** Visible range of the pitch lane, MIDI note numbers. */
@@ -102,7 +121,12 @@ class EditorState(
         get() {
             val p = pitch ?: return null
             val e = f0Edits ?: return p
-            return mlabeler.core.dsp.Curve(p.hop, FloatArray(p.values.size) { i -> e.getOrNull(i)?.takeIf { !it.isNaN() } ?: p.values[i] })
+            // kept while nothing changed: the timeline asks for it on every frame
+            val rev = f0Rev
+            pitchCurveCache?.let { (cp, ce, c) -> if (cp === p && ce === e && pitchCurveRev == rev) return c }
+            val c = mlabeler.core.dsp.Curve(p.hop, FloatArray(p.values.size) { i -> e.getOrNull(i)?.takeIf { !it.isNaN() } ?: p.values[i] })
+            pitchCurveCache = Triple(p, e, c); pitchCurveRev = rev
+            return c
         }
 
     private fun f0Path(id: String) = Paths.join(Paths.join(workspace.metaDir, "f0"), id.replace('/', '_').replace('\\', '_') + ".f0")
@@ -164,14 +188,17 @@ class EditorState(
     }
 
     fun beginF0Stroke() {
-        f0Undo.addLast(f0Edits?.copyOf())
+        // the array as it is: the stroke draws into a copy of it (made on its first move), never into this one
+        f0Undo.addLast(f0State)
+        f0Owned = null
         while (f0Undo.size > 50) f0Undo.removeFirst()
     }
 
     /** Sets the drawn f0 from [t0] to [t1] (s) going from MIDI [m0] to [m1]; null erases the drawing there. */
     fun drawF0(t0: Double, m0: Double?, t1: Double, m1: Double?) {
         val p = pitch ?: return
-        val e = f0Edits?.copyOf() ?: FloatArray(p.values.size) { Float.NaN }
+        if (p.values.isEmpty()) return
+        val e = f0ForStroke(p.values.size)
         val a = (minOf(t0, t1) / p.hop).toInt().coerceIn(0, e.size - 1)
         val b = (maxOf(t0, t1) / p.hop).toInt().coerceIn(0, e.size - 1)
         for (i in a..b) {
@@ -180,7 +207,7 @@ class EditorState(
             val m = if (t0 <= t1) m0 + (m1 - m0) * f else m1 + (m0 - m1) * f
             e[i] = (440.0 * kotlin.math.exp((m - 69) / 12.0 * kotlin.math.ln(2.0))).toFloat()
         }
-        f0Edits = e
+        f0Rev++
     }
 
     fun endF0Stroke() = saveF0Edits()
@@ -213,8 +240,8 @@ class EditorState(
     fun setVoicing(t0: Double, t1: Double, voiced: Boolean) {
         val p = pitch ?: return
         val cur = pitchCurve ?: return
-        val e = f0Edits?.copyOf() ?: FloatArray(p.values.size) { Float.NaN }
-        if (e.isEmpty()) return
+        if (p.values.isEmpty()) return
+        val e = f0ForStroke(p.values.size)
         val a = (minOf(t0, t1) / p.hop).toInt().coerceIn(0, e.size - 1)
         val b = (maxOf(t0, t1) / p.hop).toInt().coerceIn(0, e.size - 1)
         if (!voiced) {
@@ -236,12 +263,25 @@ class EditorState(
                 }
             }
         }
-        f0Edits = e
+        f0Rev++
     }
 
     /** Loudness drawn by hand: dB added to each frame of [power] (NaN = unchanged). */
-    var gainEdits by mutableStateOf<FloatArray?>(null)
-        private set
+    var gainEdits: FloatArray?
+        get() { gainRev; return gainState }
+        private set(v) { gainState = v; gainOwned = null }
+    private var gainState by mutableStateOf<FloatArray?>(null)
+    private var gainRev by mutableIntStateOf(0)
+    private var gainOwned: FloatArray? = null
+
+    private fun gainForStroke(size: Int): FloatArray {
+        val cur = gainState
+        if (cur != null && cur === gainOwned) return cur
+        return (cur?.copyOf() ?: FloatArray(size) { Float.NaN }).also { gainState = it; gainOwned = it }
+    }
+
+    private var loudnessCache: Triple<Any, Any?, mlabeler.core.dsp.Curve>? = null
+    private var loudnessRev = -1
     /** Drawing the loudness in the loudness lane. */
     var dynPencil by mutableStateOf(false)
     private val gainUndo = ArrayDeque<FloatArray?>()
@@ -251,7 +291,11 @@ class EditorState(
         get() {
             val p = power ?: return null
             val e = gainEdits ?: return p
-            return mlabeler.core.dsp.Curve(p.hop, FloatArray(p.values.size) { i -> p.values[i] + (e.getOrNull(i)?.takeIf { !it.isNaN() } ?: 0f) })
+            val rev = gainRev
+            loudnessCache?.let { (cp, ce, c) -> if (cp === p && ce === e && loudnessRev == rev) return c }
+            val c = mlabeler.core.dsp.Curve(p.hop, FloatArray(p.values.size) { i -> p.values[i] + (e.getOrNull(i)?.takeIf { !it.isNaN() } ?: 0f) })
+            loudnessCache = Triple(p, e, c); loudnessRev = rev
+            return c
         }
 
     private fun gainPath(id: String) = Paths.join(Paths.join(workspace.metaDir, "gain"), id.replace('/', '_').replace('\\', '_') + ".gain")
@@ -287,15 +331,16 @@ class EditorState(
     }
 
     fun beginGainStroke() {
-        gainUndo.addLast(gainEdits?.copyOf())
+        gainUndo.addLast(gainState)
+        gainOwned = null
         while (gainUndo.size > 50) gainUndo.removeFirst()
     }
 
     /** Draws the loudness from [t0] at [db0] to [t1] at [db1] (dB of full scale); null erases the drawing there. */
     fun drawGain(t0: Double, db0: Float?, t1: Double, db1: Float?) {
         val p = power ?: return
-        val e = gainEdits?.copyOf() ?: FloatArray(p.values.size) { Float.NaN }
-        if (e.isEmpty()) return
+        if (p.values.isEmpty()) return
+        val e = gainForStroke(p.values.size)
         val a = (minOf(t0, t1) / p.hop).toInt().coerceIn(0, e.size - 1)
         val b = (maxOf(t0, t1) / p.hop).toInt().coerceIn(0, e.size - 1)
         for (i in a..b) {
@@ -304,7 +349,7 @@ class EditorState(
             val target = if (t0 <= t1) db0 + (db1 - db0) * f else db1 + (db0 - db1) * f
             e[i] = (target - p.values[i].coerceAtLeast(-60f)).coerceIn(-40f, 24f)
         }
-        gainEdits = e
+        gainRev++
     }
 
     fun endGainStroke() = saveGainEdits()
@@ -357,6 +402,41 @@ class EditorState(
         private set
 
     internal val histories = mutableMapOf<String, History<LabelDoc>>()
+    /** Files in the order they were last opened, the latest at the end (for [forgetOldHistories]). */
+    private val openedOrder = ArrayDeque<String>()
+
+    /**
+     * Undo steps are kept for the files opened last; older ones that are saved are let go (each history holds up
+     * to 500 versions of a file's labels, and a session can go through hundreds of files). Unsaved ones always stay.
+     */
+    /**
+     * The system is short of memory: what can be made again is let go (the saved files' undo steps except the
+     * open one's, the search index). Unsaved changes are kept.
+     */
+    fun trimMemory() {
+        val open = item?.id
+        val iter = histories.entries.iterator()
+        while (iter.hasNext()) {
+            val (id, h) = iter.next()
+            if (id != open && !h.dirty) { iter.remove(); openedOrder.remove(id) }
+        }
+        labelIndex = null
+    }
+
+    private fun forgetOldHistories(opened: String) {
+        openedOrder.remove(opened)
+        openedOrder.addLast(opened)
+        val keep = if (Platform.isMobile) 6 else 24
+        var excess = openedOrder.size - keep
+        val iter = openedOrder.iterator()
+        while (excess > 0 && iter.hasNext()) {
+            val id = iter.next()
+            if (id == opened || histories[id]?.dirty == true) continue
+            iter.remove()
+            histories.remove(id)
+            excess--
+        }
+    }
     private var history: History<LabelDoc>? = null
     /** Changes whenever the document or its saved state changes. */
     var docVersion by mutableIntStateOf(0)
@@ -801,7 +881,13 @@ class EditorState(
     private suspend fun computeSpectrogram(a: Audio) {
         val v = settings.view
         specKey = currentSpecKey()
-        val hop = if (v.hopMs > 0) v.hopMs / 1000.0 else if (a.duration <= (if (mlabeler.app.Platform.isMobile) 120 else 900)) 0.0025 else 0.005
+        val mobile = mlabeler.app.Platform.isMobile
+        var hop = if (v.hopMs > 0) v.hopMs / 1000.0 else if (a.duration <= (if (mobile) 120 else 900)) 0.0025 else 0.005
+        // the picture takes a byte per band per frame: a long recording gets coarser frames rather than running a
+        // phone out of memory (about 24 MB on a phone and 160 MB on a computer at most)
+        val budget = if (mobile) 24_000_000.0 else 160_000_000.0
+        val minHop = a.duration * v.bands.coerceAtLeast(1) / budget
+        if (hop < minHop) hop = minOf(minHop, 0.05)
         val builder = Spectrogram.Builder(
             a.samples, a.sampleRate, hopSeconds = hop, windowSeconds = v.windowMs / 1000.0, bands = v.bands,
             maxFreq = 16000.0, minDb = v.minDb, maxDb = v.maxDb,
@@ -814,13 +900,14 @@ class EditorState(
         // every core works on its own piece of each batch; the picture is refreshed a few times a second at most
         val workers = mlabeler.app.Platform.cores.coerceIn(1, 16)
         val chunk = 2048
+        val scratch = List(workers) { builder.Scratch() }
         var lastShown = kotlin.time.TimeSource.Monotonic.markNow()
         var f = 0
         withContext(Dispatchers.Default) {
             while (f < builder.frames) {
                 val batchEnd = minOf(builder.frames, f + workers * chunk)
-                (f until batchEnd step chunk).map { from ->
-                    async { builder.fill(from, minOf(from + chunk, batchEnd)) }
+                (f until batchEnd step chunk).mapIndexed { k, from ->
+                    async { builder.fill(from, minOf(from + chunk, batchEnd), scratch[k]) }
                 }.awaitAll()
                 f = batchEnd
                 ensureActive()
@@ -975,7 +1062,7 @@ class EditorState(
         for ((n, it) in segs.withIndex()) {
             progress(n, segs.size)
             val d = (if (it.id == item?.id) committed else null) ?: runCatching {
-                workspace.readLabels(it, Wav.decode(workspace.fs.read(it.audioPath)).duration)
+                workspace.readLabels(it, AudioFiles.duration(workspace.fs, it.audioPath) ?: error(S.unsupportedAudio()))
             }.getOrNull() ?: continue
             val ph = d.tiers.getOrNull(d.phonemeTierIndex()) as? IntervalTier ?: continue
             val names = mlabeler.core.format.SegUnits.phonemeNames(ph)
@@ -999,7 +1086,7 @@ class EditorState(
     fun playPlace(p: UnitPlace) {
         val it = items.firstOrNull { x -> x.id == p.itemId } ?: return
         scope.launch {
-            val a = withContext(Dispatchers.Default) { runCatching { Wav.decode(workspace.fs.read(it.audioPath)) }.getOrNull() } ?: return@launch
+            val a = withContext(Dispatchers.Default) { runCatching { workspace.fs.open(it.audioPath).use { s -> Wav.decode(s) } }.getOrNull() } ?: return@launch
             val s0 = (p.start * a.sampleRate).toInt().coerceIn(0, a.samples.size)
             val s1 = (p.end * a.sampleRate).toInt().coerceIn(s0, a.samples.size)
             playBuffer(Audio(a.sampleRate, a.samples.copyOfRange(s0, s1)))
@@ -1023,7 +1110,7 @@ class EditorState(
             }
             val ok = withContext(Dispatchers.Default) {
                 runCatching {
-                    val a = Wav.decode(workspace.fs.read(it.audioPath))
+                    val a = workspace.fs.open(it.audioPath).use { s -> Wav.decode(s) }
                     val d = workspace.readLabels(it, a.duration)
                     val ph = d.tiers.getOrNull(d.phonemeTierIndex()) as? IntervalTier ?: return@runCatching false
                     val u = d.tierIndex(mlabeler.core.format.SegUnits.TIER)
@@ -1115,8 +1202,7 @@ class EditorState(
         if (workspace.fs.exists(wavPath)) { app.message(fileOpFailedT.format(mergeExistsT.format(Paths.name(wavPath))), error = true); return false }
         return try {
             val parts = files.map { f ->
-                val bytes = workspace.fs.read(f.audioPath)
-                val a = if (Wav.isWav(bytes)) Wav.decode(bytes) else Platform.decodeAudio(f.audioPath) ?: error(S.unsupportedAudio())
+                val a = AudioFiles.read(workspace.fs, f.audioPath)
                 val d = runCatching { if (f.id == item?.id) committed else null }.getOrNull() ?: runCatching { workspace.readLabels(f, a.duration) }.getOrNull()
                 Triple(f, a, d)
             }
@@ -1222,6 +1308,7 @@ class EditorState(
     fun filtered(): List<Pair<Int, Item>> {
         marksVersion
         val q = query.trim().lowercase()
+        if (q.isEmpty() && filter == FileFilter.All) return items.mapIndexed { i, it -> i to it }
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (q.isNotEmpty()) ensureLabelIndex()
         val index = labelIndex
@@ -1329,20 +1416,22 @@ class EditorState(
         editingText = null
         loading = true
         val cached = histories[item.id]
+        forgetOldHistories(item.id)
         history = cached
         committed = cached?.current
         docVersion++
         loadJob = scope.launch {
             val result = withContext(Dispatchers.Default) {
                 runCatching {
-                    val bytes = workspace.fs.read(item.audioPath)
-                    if (Wav.isWav(bytes)) Wav.decode(bytes) else Platform.decodeAudio(item.audioPath) ?: error(S.unsupportedAudio())
+                    AudioFiles.read(workspace.fs, item.audioPath)
                 }
             }
             ensureActive()
             val a = result.getOrElse {
                 loading = false
-                loadError = S.cannotOpen.format(item.name, it.message ?: it.toString())
+                // a recording too long for the memory of this device: said plainly (not "Java heap space")
+                val why = if (it is OutOfMemoryError) tooLongForMemory() else it.message ?: it.toString()
+                loadError = S.cannotOpen.format(item.name, why)
                 return@launch
             }
             if (cached == null) {

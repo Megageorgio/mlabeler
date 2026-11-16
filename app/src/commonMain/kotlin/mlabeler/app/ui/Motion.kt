@@ -62,7 +62,7 @@ fun androidx.compose.ui.Modifier.themeBackground(): androidx.compose.ui.Modifier
     val image by produceState<ImageBitmap?>(null, c.bgImage) {
         value = if (c.bgImage.isBlank()) null else withContext(Dispatchers.Default) {
             runCatching {
-                mlabeler.app.decodeImage(mlabeler.core.io.PlatformFs.read(c.bgImage))?.let { fitWithin(it, MAX_PICTURE_SIDE) }
+                mlabeler.app.decodeImage(mlabeler.core.io.PlatformFs.read(c.bgImage), maxPictureSide)?.let { fitWithin(it, maxPictureSide) }
             }.getOrNull()
         }
     }
@@ -89,8 +89,8 @@ fun androidx.compose.ui.Modifier.themeBackground(): androidx.compose.ui.Modifier
     })
 }
 
-/** The longest side a background picture is kept at (4K). */
-private const val MAX_PICTURE_SIDE = 3840
+/** The longest side a background picture is kept at: 4K, and a phone's screen (about 2.5K) on phones and tablets. */
+private val maxPictureSide = if (mlabeler.app.Platform.isMobile) 2560 else 3840
 
 /** [image] made smaller (smoothly) when a side is longer than [max]; as is otherwise. */
 private fun fitWithin(image: ImageBitmap, max: Int): ImageBitmap {

@@ -194,7 +194,8 @@ class Updater(private val app: AppState, private val scope: CoroutineScope) {
         val os = Platform.name.lowercase()
         fun find(vararg parts: String) = assets.firstOrNull { (n, _) -> parts.all { p -> n.lowercase().contains(p) } }?.second
         val file = when {
-            os == "android" -> find(".apk")
+            // the APK for every phone (beside it are ones for a single processor family, which may not suit this one)
+            os == "android" -> assets.firstOrNull { (n, _) -> n.lowercase().endsWith("-android.apk") }?.second ?: find(".apk")
             // the fully portable build updates to the portable archive, the others never to it
             os.contains("win") && Platform.portableDir != null -> find("windows", "portable", ".zip")
             os.contains("win") -> assets.firstOrNull { (n, _) -> n.lowercase().let { it.contains("windows") && it.endsWith(".zip") && !it.contains("portable") } }?.second

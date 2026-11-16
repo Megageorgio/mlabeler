@@ -128,6 +128,11 @@ internal class DocumentFileSystem(private val context: Context,
     }
     override fun read(path: String): ByteArray = resolver.openInputStream(requireNode(path).uri)?.use { it.readBytes() }
         ?: throw IOException("Cannot read $path")
+    override fun open(path: String): mlabeler.core.io.ByteSource {
+        val node = requireNode(path)
+        val input = resolver.openInputStream(node.uri) ?: throw IOException("Cannot read $path")
+        return mlabeler.core.io.InputSource(input.buffered(1 shl 16), query(node.uri)?.size ?: -1L)
+    }
 
     override fun mkdirs(path: String): Unit = synchronized(mutationLock) {
         val mount = mountFor(path)

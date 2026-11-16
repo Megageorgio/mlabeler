@@ -277,8 +277,7 @@ class KaraokeState(
     private fun partPath(name: String, part: String) = Paths.join(partsDir, "${stem(name)}.$part.wav")
 
     private fun decode(path: String): Audio? = runCatching {
-        val bytes = fs.read(path)
-        if (Wav.isWav(bytes)) Wav.decode(bytes) else Platform.decodeAudio(path)
+        mlabeler.app.state.AudioFiles.readOrNull(fs, path)
     }.getOrNull()
 
     /** Copies a song file into the songs and opens it. */

@@ -10,6 +10,7 @@ class MainActivity : ComponentActivity() {
         DocumentPicker.complete(result.data.takeIf { result.resultCode == RESULT_OK })
     }
     private var micCallback: ((Boolean) -> Unit)? = null
+    private var appState: mlabeler.app.state.AppState? = null
     private val micLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
         micCallback?.invoke(ok)
         micCallback = null
@@ -29,7 +30,23 @@ class MainActivity : ComponentActivity() {
         }
         AndroidContext.askMic = { cb -> micCallback = cb; micLauncher.launch(android.Manifest.permission.RECORD_AUDIO) }
         enableEdgeToEdge()
-        setContent { App() }
+        setContent {
+            val app = rememberAppState()
+            androidx.compose.runtime.DisposableEffect(app) {
+                appState = app
+                onDispose { if (appState === app) appState = null }
+            }
+            AndroidLifecycle(app)
+            App(app)
+        }
+    }
+
+    /** The system is short of memory: what the app can make again is let go instead of being killed. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // (not on merely being hidden: the undo steps of other files stay while the phone has room)
+        @Suppress("DEPRECATION")
+        if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) appState?.trimMemory()
     }
 
     override fun onDestroy() {

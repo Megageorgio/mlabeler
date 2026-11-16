@@ -110,7 +110,7 @@ internal fun DrawScope.drawTimeline(
     g: Geom,
     c: Tokens,
     doc: LabelDoc?,
-    specImage: ImageBitmap?,
+    specImage: SpecTile?,
     measurer: androidx.compose.ui.text.TextMeasurer,
     tierStyle: TextStyle,
     smallStyle: TextStyle,
@@ -153,9 +153,13 @@ internal fun DrawScope.drawTimeline(
     // spectrogram
     if (g.specBottom > g.specTop) {
         if (specImage != null) {
+            val img = specImage.image
+            // the part of the (wider) picture that is in view
+            val sx = kotlin.math.round((v0 - specImage.start) * pps).toInt().coerceIn(0, img.width - 1)
+            val sw = minOf(w.toInt(), img.width - sx).coerceAtLeast(1)
             drawImage(
-                specImage, srcOffset = IntOffset.Zero, srcSize = IntSize(specImage.width, specImage.height),
-                dstOffset = IntOffset(0, g.specTop.toInt()), dstSize = IntSize(w.toInt(), (g.specBottom - g.specTop).toInt()),
+                img, srcOffset = IntOffset(sx, 0), srcSize = IntSize(sw, img.height),
+                dstOffset = IntOffset(0, g.specTop.toInt()), dstSize = IntSize(sw, (g.specBottom - g.specTop).toInt()),
                 alpha = c.laneAlpha.coerceIn(0.1f, 1f) * specAlpha.coerceIn(0f, 1f),
                 filterQuality = FilterQuality.Low,
             )

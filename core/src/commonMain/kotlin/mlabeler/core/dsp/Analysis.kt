@@ -233,12 +233,23 @@ class Spectrogram(
         /** Frames from the start that are done (the picture shows only those). */
         fun setReady(n: Int) { result.ready = n.coerceIn(0, frames) }
 
+        /** Buffers one worker reuses between calls to [fill] (an FFT's tables cost more to build than one frame). */
+        inner class Scratch {
+            internal val fft = Fft(win)
+            internal val re = DoubleArray(win)
+            internal val im = DoubleArray(win)
+            internal val mag = DoubleArray(nyqBins + 1)
+        }
+
         /** Computes frames [from, to). */
-        fun fill(from: Int, to: Int) {
-            val fft = Fft(win)
-            val re = DoubleArray(win)
-            val im = DoubleArray(win)
-            val mag = DoubleArray(nyqBins + 1)
+        fun fill(from: Int, to: Int) = fill(from, to, Scratch())
+
+        /** Computes frames [from, to) reusing [s] (one [Scratch] per worker, never shared). */
+        fun fill(from: Int, to: Int, s: Scratch) {
+            val fft = s.fft
+            val re = s.re
+            val im = s.im
+            val mag = s.mag
             for (f in from until min(to, frames)) {
                 val start = f * hop - win / 2
                 for (i in 0 until win) {

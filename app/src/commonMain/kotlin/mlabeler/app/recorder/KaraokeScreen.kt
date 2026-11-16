@@ -135,7 +135,12 @@ private val pitchHint = L("Grey: the song's melody; colour: your voice (an octav
 @Composable
 private fun PitchLane(k: KaraokeState) {
     val c = T.c
-    val ref = k.refPitch?.let { r -> val st = k.semitones; if (st == 0) r else remember(r, st) { FloatArray(r.size) { r[it] + st } } }
+    // remember is always called, never only in one branch: calling it conditionally shifts the composition's slots
+    val raw = k.refPitch
+    val semitones = k.semitones
+    val ref = remember(raw, semitones) {
+        if (raw == null || semitones == 0) raw else FloatArray(raw.size) { raw[it] + semitones }
+    }
     @Suppress("UNUSED_VARIABLE") val tick = k.liveTick
     val measurer = androidx.compose.ui.text.rememberTextMeasurer(cacheSize = 32)
     val labelStyle = TextStyle(color = c.muted, fontSize = 10.sp)
@@ -212,6 +217,7 @@ fun KaraokeScreen(app: AppState, k: KaraokeState) {
     var pasting by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(false) }
+    mlabeler.app.SystemBack { if (k.recording) k.stopRecording() else app.closeKaraoke() }
     LaunchedEffect(k) { kotlinx.coroutines.delay(150); runCatching { focus.requestFocus() } }
     fun addSong() {
         if (!Platform.hasNativeFolderPicker) { adding = true; return }

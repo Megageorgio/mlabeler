@@ -95,7 +95,8 @@ private fun FilesList(ed: EditorState, modifier: Modifier, onOpened: () -> Unit)
                 }
             }
         }
-        val list = ed.filtered()
+        // worked out again only when the files, the search, the filter or a mark change (not on every redraw)
+        val list by remember(ed) { androidx.compose.runtime.derivedStateOf { ed.filtered() } }
         // grouped by subfolder: a heading row per folder (click folds it), its files below
         val rows: List<FileRow> = remember(list, tree, folded, hasDirs) {
             if (!tree || !hasDirs) list.map { FileRow(it.first, it.second) }
@@ -183,16 +184,18 @@ private fun FilesList(ed: EditorState, modifier: Modifier, onOpened: () -> Unit)
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val fg = if (current && c.square) c.onAccent else c.text
-                    Box(
+                    // a finished file has a tick, not only a green dot (the colours alone are hard to tell apart for
+                    // some people), and screen readers say it
+                    if (marks.done) Icon(Icons.check, S.done(), Modifier.size(12.dp), tint = c.ok)
+                    else Box(
                         Modifier.size(8.dp).clip(CircleShape).background(
                             when {
-                                marks.done -> c.ok
                                 item.labelPath != null -> c.muted.copy(alpha = 0.6f)
                                 else -> c.muted.copy(alpha = 0.15f)
                             },
                         ),
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(if (marks.done) 6.dp else 10.dp))
                     if (item.id in ed.pickedFiles) { Icon(Icons.check, null, Modifier.size(14.dp), tint = if (current && c.square) c.onAccent else c.accent); Spacer(Modifier.width(6.dp)) }
                     Column(Modifier.weight(1f)) {
                         Text(Paths.name(item.id), color = fg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -208,7 +211,7 @@ private fun FilesList(ed: EditorState, modifier: Modifier, onOpened: () -> Unit)
                             Text(ago(now - t), color = if (current && c.square) c.onAccent else c.muted, fontSize = 10.sp, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
                         }
                     }
-                    if (marks.star) Icon(Icons.starOn, null, Modifier.size(14.dp), tint = c.warn)
+                    if (marks.star) Icon(Icons.starOn, S.starred(), Modifier.size(14.dp), tint = c.warn)
                 }
                 }
             }

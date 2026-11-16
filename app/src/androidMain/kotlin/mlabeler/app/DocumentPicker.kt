@@ -8,6 +8,8 @@ import java.util.concurrent.CountDownLatch
 internal object DocumentPicker {
     var launch: ((Intent) -> Unit)? = null
     private var completion: ((Intent?) -> Unit)? = null
+    /** The system picker is open (the app is in the background only for it). */
+    val picking: Boolean @Synchronized get() = completion != null
 
     @Synchronized fun complete(data: Intent?) {
         val callback = completion

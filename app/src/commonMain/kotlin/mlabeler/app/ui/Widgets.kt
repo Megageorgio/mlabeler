@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -172,6 +174,34 @@ fun HelpMark(text: String, modifier: Modifier = Modifier) {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     val ink = c.muted.copy(alpha = if (hovered) 0.95f else 0.55f)
+    if (Platform.isMobile) {
+        // touch: a tap opens the explanation (a long press on a 15 dp dot was hard to find and to hit), a tap
+        // anywhere closes it; the place to tap is larger than the dot
+        var open by remember { mutableStateOf(false) }
+        Box(
+            modifier.size(36.dp)
+                .clickable(source, null, role = androidx.compose.ui.semantics.Role.Button) { open = !open }
+                .semantics { contentDescription = text },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(20.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.muted.copy(alpha = if (open) 0.2f else 0.1f)),
+                contentAlignment = Alignment.Center,
+            ) { Text("?", color = c.muted, fontSize = 12.sp, lineHeight = 12.sp) }
+            if (open) Popup(
+                popupPositionProvider = TooltipDefaults.rememberTooltipPositionProvider(),
+                onDismissRequest = { open = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                val shape = RoundedCornerShape(if (c.square) 0.dp else c.radius)
+                Box(
+                    Modifier.widthIn(max = 300.dp).clip(shape).background(c.popupAlt)
+                        .border(c.borderWidth, c.border, shape).clickable { open = false }.padding(horizontal = 10.dp, vertical = 8.dp),
+                ) { Text(text, fontSize = 13.sp, color = c.text) }
+            }
+        }
+        return
+    }
     Tip(text) {
         Box(
             modifier.size(15.dp).clip(androidx.compose.foundation.shape.CircleShape)

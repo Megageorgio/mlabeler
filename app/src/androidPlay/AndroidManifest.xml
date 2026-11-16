@@ -2,12 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- This build edits user-selected document trees offline. Updates are delivered by Google Play. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- largeHeap: a recording is held decoded in memory, and many phones give an app only 128-256 MB by default -->
     <application
         android:label="mLabeler"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.MLabeler"
+        android:largeHeap="true"
         android:supportsRtl="true">
         <activity
             android:name="mlabeler.app.MainActivity"

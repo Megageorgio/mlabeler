@@ -145,13 +145,14 @@ actual object Platform {
 actual fun imageFromArgb(width: Int, height: Int, pixels: IntArray): ImageBitmap =
     Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
 
-actual fun decodeImage(bytes: ByteArray): ImageBitmap? = runCatching {
-    // a camera photo is read at a half, a quarter... of its size, keeping the longest side at least 4096
-    // (decoding all of it can run out of memory on a phone)
+actual fun decodeImage(bytes: ByteArray, maxSide: Int): ImageBitmap? = runCatching {
+    // a camera photo is read at a half, a quarter... of its size, keeping the longest side at least [maxSide]
+    // (decoding all of a 50-megapixel photo needs 200 MB and runs an older phone out of memory)
     val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val keep = maxSide.coerceIn(256, 4096)
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 4096) sample *= 2
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= keep) sample *= 2
     val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
     android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
 }.getOrNull()
@@ -163,6 +164,7 @@ actual val resizeHorizontalIcon: PointerIcon = PointerIcon.Hand
 actual class AudioOut actual constructor() {
     private val player = AndroidAudioPlayer(::AndroidPlaybackTrack) { error ->
         android.util.Log.w("mLabeler", "Audio playback failed", error)
+        PlaybackProblems.report?.invoke(error)
     }
     actual fun play(audio: Audio, from: Int, to: Int, loop: Boolean) = player.play(audio, from, to, loop)
     actual fun stop() = player.stop()
@@ -221,81 +223,96 @@ private object MediaDecoder {
             ex.selectTrack(track)
             val format = ex.getTrackFormat(track)
             val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-            codec.configure(format, null, null, 0)
-            codec.start()
-            var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            var pcmFloat = false
-            val out = FloatArrayBuilder()
-            val info = MediaCodec.BufferInfo()
-            var inputDone = false
-            var outputDone = false
-            while (!outputDone) {
-                if (!inputDone) {
-                    val i = codec.dequeueInputBuffer(10000)
-                    if (i >= 0) {
-                        val buf = codec.getInputBuffer(i)!!
-                        val n = ex.readSampleData(buf, 0)
-                        if (n < 0) {
-                            codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
-                            ex.advance()
-                        }
-                    }
-                }
-                val o = codec.dequeueOutputBuffer(info, 10000)
-                when {
-                    o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val f = codec.outputFormat
-                        rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        pcmFloat = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-                    }
-                    o >= 0 -> {
-                        val buf = codec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN)
-                        buf.position(info.offset)
-                        buf.limit(info.offset + info.size)
-                        if (pcmFloat) {
-                            val fb = buf.asFloatBuffer()
-                            while (fb.remaining() >= channels) {
-                                var acc = 0f
-                                repeat(channels) { acc += fb.get() }
-                                out.add(acc / channels)
-                            }
-                        } else {
-                            val sb = buf.asShortBuffer()
-                            while (sb.remaining() >= channels) {
-                                var acc = 0f
-                                repeat(channels) { acc += sb.get() / 32768f }
-                                out.add(acc / channels)
-                            }
-                        }
-                        codec.releaseOutputBuffer(o, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
-                    }
-                }
+            // the codec holds native (often hardware) resources: it is released on every path, also on errors
+            try {
+                return decodeWith(ex, codec, format)
+            } finally {
+                runCatching { codec.stop() }
+                runCatching { codec.release() }
             }
-            codec.stop()
-            codec.release()
-            return Audio(rate, out.toArray(), channels)
         } catch (e: Exception) {
+            return null
+        } catch (e: OutOfMemoryError) {
+            // a recording too long for this phone: reported as "can't decode" instead of closing the app
             return null
         } finally {
             ex.release()
         }
     }
+
+    private fun decodeWith(ex: MediaExtractor, codec: MediaCodec, format: MediaFormat): Audio {
+        codec.configure(format, null, null, 0)
+        codec.start()
+        var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        var pcmFloat = false
+        // sized from the stated duration, so a long file isn't grown (and copied) again and again
+        val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
+        val expected = (durationUs * rate / 1_000_000L).coerceIn(0L, Int.MAX_VALUE - 1024L).toInt()
+        val out = FloatArrayBuilder(expected + rate / 10)
+        val info = MediaCodec.BufferInfo()
+        var inputDone = false
+        var outputDone = false
+        while (!outputDone) {
+            if (!inputDone) {
+                val i = codec.dequeueInputBuffer(10000)
+                if (i >= 0) {
+                    val buf = codec.getInputBuffer(i)!!
+                    val n = ex.readSampleData(buf, 0)
+                    if (n < 0) {
+                        codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
+                        ex.advance()
+                    }
+                }
+            }
+            val o = codec.dequeueOutputBuffer(info, 10000)
+            when {
+                o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val f = codec.outputFormat
+                    rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    pcmFloat = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                }
+                o >= 0 -> {
+                    val buf = codec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN)
+                    buf.position(info.offset)
+                    buf.limit(info.offset + info.size)
+                    if (pcmFloat) {
+                        val fb = buf.asFloatBuffer()
+                        while (fb.remaining() >= channels) {
+                            var acc = 0f
+                            repeat(channels) { acc += fb.get() }
+                            out.add(acc / channels)
+                        }
+                    } else {
+                        val sb = buf.asShortBuffer()
+                        while (sb.remaining() >= channels) {
+                            var acc = 0f
+                            repeat(channels) { acc += sb.get() / 32768f }
+                            out.add(acc / channels)
+                        }
+                    }
+                    codec.releaseOutputBuffer(o, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                }
+            }
+        }
+        return Audio(rate, out.toArray(), channels)
+    }
 }
 
-private class FloatArrayBuilder {
-    private var data = FloatArray(1 shl 16)
+private class FloatArrayBuilder(initial: Int) {
+    private var data = FloatArray(maxOf(initial, 1 shl 16))
     private var size = 0
     fun add(v: Float) {
-        if (size == data.size) data = data.copyOf(size * 2)
+        // grows by half: doubling a long recording briefly needs three times its size
+        if (size == data.size) data = data.copyOf(size + (size shr 1))
         data[size++] = v
     }
-    fun toArray() = data.copyOf(size)
+    fun toArray() = if (size == data.size) data else data.copyOf(size)
 }
 
 actual fun builtinAsset(path: String): ByteArray? =

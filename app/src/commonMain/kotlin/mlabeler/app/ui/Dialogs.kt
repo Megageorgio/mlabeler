@@ -218,6 +218,8 @@ fun Overlay(onDismiss: () -> Unit, maxWidth: Int = 560, dim: Boolean = true, con
     val full = Motion.full()
     val appear = remember { androidx.compose.animation.core.Animatable(if (on) 0f else 1f) }
     val ms = Motion.ms(170)
+    // Android's Back closes the window on top, as Esc does (not the whole app under it)
+    mlabeler.app.SystemBack { onDismiss() }
     androidx.compose.runtime.LaunchedEffect(Unit) { appear.animateTo(1f, androidx.compose.animation.core.tween(ms)) }
     Box(Modifier.fillMaxSize().graphicsLayer {
         alpha = appear.value

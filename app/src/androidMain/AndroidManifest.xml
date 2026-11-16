@@ -12,12 +12,14 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
 
+    <!-- largeHeap: a recording is held decoded in memory, and many phones give an app only 128-256 MB by default -->
     <application
         android:label="mLabeler"
         android:icon="@mipmap/ic_launcher"
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.MLabeler"
+        android:largeHeap="true"
         android:supportsRtl="true">
         <activity
             android:name="mlabeler.app.MainActivity"

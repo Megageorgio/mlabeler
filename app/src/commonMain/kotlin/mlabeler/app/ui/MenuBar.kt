@@ -236,7 +236,7 @@ fun menus(app: AppState, ed: EditorState): List<Pair<String, List<MenuEntry>>> {
         }))
         add(MSub(MenuTitles.toolbar(), toolbar))
         add(MSub(S.environment(), buildList {
-            for (e in mlabeler.app.state.Environments.all()) add(MItem(e.title, checked = e.id == s.environment) { app.applyEnvironment(e.id) })
+            for (e in app.environments()) add(MItem(e.title, checked = e.id == s.environment) { app.applyEnvironment(e.id) })
             add(MSep)
             add(MItem(S.environmentSaveAs()) { app.settingsPage = "interface"; app.showSettings = true })
         }))
@@ -330,15 +330,11 @@ fun menus(app: AppState, ed: EditorState): List<Pair<String, List<MenuEntry>>> {
         item(Commands.tips, ed, app),
         MItem(MenuTitles.about()) { app.settingsPage = "about"; app.showSettings = true },
     )
-    return listOf(
-        MenuTitles.file() to file,
-        MenuTitles.edit() to edit,
-        MenuTitles.view() to view,
-        MenuTitles.go() to go,
-        MenuTitles.tools() to tools,
-        MenuTitles.help() to help,
-    ).map { (title, entries) -> title to availableMenuEntries(entries) }
+    return menuTitles().zip(listOf(file, edit, view, go, tools, help)).map { (title, entries) -> title to availableMenuEntries(entries) }
 }
+
+/** Titles of the top menus, in the order of [menus]: shown without building the menus themselves. */
+private fun menuTitles() = listOf(MenuTitles.file(), MenuTitles.edit(), MenuTitles.view(), MenuTitles.go(), MenuTitles.tools(), MenuTitles.help())
 
 /** Items of a dropdown, with check marks, key hints and submenus (opened by hover or click). */
 @Composable
@@ -444,7 +440,9 @@ fun MenuCatcher(onDismiss: () -> Unit, onMove: (androidx.compose.ui.geometry.Off
 fun MenuBar(app: AppState, ed: EditorState, inTitle: Boolean = false) {
     val c = mlabeler.app.theme.T.c
     var open by remember { mutableStateOf<Int?>(null) }
-    val tree = menus(app, ed)
+    // only the titles here: the entries are built when a menu opens, so changes of the labels (a drag) don't
+    // build them or recompose the bar
+    val titles = menuTitles()
     val bounds = remember { mutableMapOf<Int, androidx.compose.ui.geometry.Rect>() }
     fun titleAt(p: androidx.compose.ui.geometry.Offset) = bounds.entries.firstOrNull { it.value.contains(p) }?.key
     if (open != null) {
@@ -458,8 +456,7 @@ fun MenuBar(app: AppState, ed: EditorState, inTitle: Boolean = false) {
         (if (inTitle) Modifier.fillMaxHeight() else Modifier.fillMaxWidth().height(24.dp).background(c.panel)).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for ((k, pair) in tree.withIndex()) {
-            val (title, entries) = pair
+        for ((k, title) in titles.withIndex()) {
             val source = remember { MutableInteractionSource() }
             val hovered by source.collectIsHoveredAsState()
             Box(Modifier.onGloballyPositioned { bounds[k] = it.boundsInWindow() }) {
@@ -468,11 +465,14 @@ fun MenuBar(app: AppState, ed: EditorState, inTitle: Boolean = false) {
                     modifier = Modifier.clip(RoundedCornerShape(c.radius))
                         .background(if (open == k || hovered) c.text.copy(alpha = 0.08f) else androidx.compose.ui.graphics.Color.Transparent)
                         .hoverable(source)
-                        .clickable(interactionSource = source, indication = null) { open = if (open == k) null else k }
+                        .clickable(interactionSource = source, indication = null) {
+                            if (open == null) app.refreshEnvironments()
+                            open = if (open == k) null else k
+                        }
                         .padding(horizontal = 10.dp, vertical = 2.dp),
                 )
                 MenuPopup(open == k) {
-                    MenuItems(entries) { open = null }
+                    MenuItems(menus(app, ed)[k].second) { open = null }
                 }
             }
         }
@@ -483,11 +483,12 @@ fun MenuBar(app: AppState, ed: EditorState, inTitle: Boolean = false) {
 @Composable
 fun MenuButton(app: AppState, ed: EditorState, extra: List<MenuEntry> = emptyList()) {
     var open by remember { mutableStateOf(false) }
-    val tree = menus(app, ed)
     if (open) MenuCatcher({ open = false })
     Box {
-        IconBtn(Icons.menu, S.more()) { open = true }
+        IconBtn(Icons.menu, S.more()) { app.refreshEnvironments(); open = true }
         MenuPopup(open) {
+            // built only while open
+            val tree = menus(app, ed)
             MenuItems(extra + (if (extra.isEmpty()) emptyList() else listOf(MSep)) + tree.map { (t, e) -> MSub(t, e) }) { open = false }
         }
     }
@@ -499,8 +500,7 @@ fun EnvironmentButton(app: AppState) {
     val c = mlabeler.app.theme.T.c
     var open by remember { mutableStateOf(false) }
     val s = app.settings
-    val version = app.environmentsVersion
-    val all = remember(version) { mlabeler.app.state.Environments.all() }
+    val all = app.environments()
     val cur = all.firstOrNull { it.id == s.environment }
     val changed = cur != null && !mlabeler.app.state.Environments.matches(s, cur)
     if (open) MenuCatcher({ open = false })
@@ -510,7 +510,7 @@ fun EnvironmentButton(app: AppState) {
                 (cur?.title ?: S.environment()) + if (changed) " •" else "",
                 fontSize = 12.sp, color = c.muted, maxLines = 1,
                 modifier = Modifier.clip(RoundedCornerShape(c.radius)).border(c.borderWidth, c.border, RoundedCornerShape(c.radius))
-                    .clickable { open = true }.padding(horizontal = 8.dp, vertical = 4.dp),
+                    .clickable { app.refreshEnvironments(); open = true }.padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
         MenuPopup(open) {

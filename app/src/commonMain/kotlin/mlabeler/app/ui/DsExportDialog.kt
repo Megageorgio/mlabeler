@@ -122,8 +122,7 @@ fun DsExportDialog(app: AppState, ed: EditorState) {
                         ensureActive()
                         progress = k to items.size
                         val audio = runCatching {
-                            val bytes = fs.read(item.audioPath)
-                            if (Wav.isWav(bytes)) Wav.decode(bytes) else Platform.decodeAudio(item.audioPath)
+                            mlabeler.app.state.AudioFiles.readOrNull(fs, item.audioPath)
                         }.getOrNull() ?: continue
                         val doc = runCatching { ws.readLabels(item, audio.duration) }.getOrNull() ?: continue
                         val needF0 = notes == NoteSource.Pitch || (notes == NoteSource.Labels && doc.tiers.none { it is NoteTier })

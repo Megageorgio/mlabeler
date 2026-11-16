@@ -523,10 +523,7 @@ fun EditorState.refineFiles(files: List<Item>, language: String) {
                 toolkitDetail = null
                 toolkitProgress = n.toDouble() / files.size
                 try {
-                    val bytes = withContext(Dispatchers.Default) { workspace.fs.read(f.audioPath) }
-                    val a = withContext(Dispatchers.Default) {
-                        if (Wav.isWav(bytes)) Wav.decode(bytes) else Platform.decodeAudio(f.audioPath) ?: error(S.unsupportedAudio())
-                    }
+                    val a = withContext(Dispatchers.Default) { AudioFiles.read(workspace.fs, f.audioPath) }
                     val current = (if (f.id == item?.id) doc else workspace.readLabels(f, a.duration)) ?: continue
                     val (out, m) = refinedDoc(a, current, 0.0, a.duration, language) { p -> toolkitProgress = (n + p) / files.size }
                     moved += m

@@ -78,8 +78,7 @@ fun TextsDialog(ed: EditorState, files: List<Item>, language: String?, onClose: 
         rows.clear(); rows.addAll(loaded)
     }
     suspend fun readAudio(f: Item): Audio = withContext(Dispatchers.Default) {
-        val bytes = ed.workspace.fs.read(f.audioPath)
-        if (Wav.isWav(bytes)) Wav.decode(bytes) else Platform.decodeAudio(f.audioPath) ?: error(S.unsupportedAudio())
+        mlabeler.app.state.AudioFiles.read(ed.workspace.fs, f.audioPath)
     }
     suspend fun recognise(r: TextRow) {
         r.busy = true

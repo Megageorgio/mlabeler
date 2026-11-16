@@ -69,8 +69,7 @@ fun SoundCheckDialog(app: AppState, ed: EditorState) {
             items.mapIndexed { i, item ->
                 progress = i + 1
                 runCatching {
-                    val bytes = ed.workspace.fs.read(item.audioPath)
-                    val a = if (Wav.isWav(bytes)) Wav.decode(bytes) else Platform.decodeAudio(item.audioPath) ?: error(S.unsupportedAudio())
+                    val a = mlabeler.app.state.AudioFiles.read(ed.workspace.fs, item.audioPath)
                     Row1(i, item.name, a.sampleRate, a.channels, a.duration, SoundCheck.analyze(a), null)
                 }.getOrElse { Row1(i, item.name, 0, 0, 0.0, null, it.message ?: it.toString()) }
             }

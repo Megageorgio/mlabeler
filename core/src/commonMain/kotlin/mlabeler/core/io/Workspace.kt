@@ -360,7 +360,7 @@ class Workspace(val root: String, val fs: FileSystem = PlatformFs) {
     private fun writeArticulations(item: Item, segPath: String, units: List<mlabeler.core.format.SegUnits.Unit>, ph: mlabeler.core.model.IntervalTier) {
         val old = articulations(segPath, maxOf(units.size, 1))
         val legacy = Paths.withExt(segPath, "as0").let { p -> fs.exists(p) && runCatching { mlabeler.core.format.ArticulationFile.read(decodeGuess(fs.read(p), "UTF-8").first).size > 1 }.getOrDefault(false) }
-        val audio by lazy { mlabeler.core.audio.Wav.decode(fs.read(item.audioPath)) }
+        val audio by lazy { fs.open(item.audioPath).use { s -> mlabeler.core.audio.Wav.decode(s) } }
         val pitch by lazy { mlabeler.core.dsp.Pitch.yin(audio.samples, audio.sampleRate, 0.005) }
         fun voiced(a: Double, b: Double): Boolean {
             val v = pitch.values
