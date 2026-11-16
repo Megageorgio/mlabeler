@@ -94,7 +94,7 @@ class ChromeShotsTest {
         root.resolve("song.lab").writeText(mlabeler.core.format.HtkLab.write(LabelDoc(listOf(IntervalTier("phones", bounds, names)))))
     }
 
-    private suspend fun shoot(root: File, shot: Shot, settings: AppSettings, file: File): Measure = coroutineScope {
+    private suspend fun shoot(root: File, shot: Shot, settings: AppSettings, file: File, guide: Boolean = false): Measure = coroutineScope {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         try {
             // a fresh start: no settings of earlier tests (an update check or a tip at start)
@@ -109,6 +109,7 @@ class ChromeShotsTest {
             withTimeout(20000) { while (withContext(Dispatchers.Main) { app.editor?.doc == null }) delay(10) }
             val ed = withContext(Dispatchers.Main) { app.editor!! }
             withTimeout(20000) { while (withContext(Dispatchers.Main) { ed.loading }) delay(10) }
+            if (guide) withContext(Dispatchers.Main) { mlabeler.app.ui.HelpGuide.firstOpen = true; app.showHelp = true }
             EditorProbe.timeline = IntSize.Zero
             EditorProbe.toolbar = null
             val scene = ImageComposeScene(shot.width, shot.height, Density(shot.density), coroutineContext = Dispatchers.Unconfined) {
@@ -163,6 +164,10 @@ class ChromeShotsTest {
             }
             // the longer Russian names must fit too
             results["default 1366x768 ru"] = shoot(root, shots[0], fresh(base("ru")), File(out, "c5-1366x768-default-ru.png"))
+            // the short guide of the first open, on top of the default editor
+            shoot(root, shots[0], fresh(base("en")), File(out, "c5-1366x768-first-open-guide.png"), guide = true)
+            shoot(root, shots[2], fresh(base("en")), File(out, "c5-phone-640x320dp-first-open-guide.png"), guide = true)
+            withContext(Dispatchers.Main) { mlabeler.app.ui.HelpGuide.firstOpen = false }
             val text = report(results)
             println(text)
             File(out, "c5-measurements.txt").writeText(text + "\n")

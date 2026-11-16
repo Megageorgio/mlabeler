@@ -445,6 +445,7 @@ class AppState(private val scope: CoroutineScope) {
                 recordingPath?.let { ed.openPath(it) }
                 reloadPlugins()
                 if (!settings.seenHelp) {
+                    mlabeler.app.ui.HelpGuide.firstOpen = true
                     showHelp = true
                     update { it.copy(seenHelp = true) }
                 }

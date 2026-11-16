@@ -287,6 +287,7 @@ fun fillKeys(text: String): String = placeholder.replace(text) { m ->
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HelpDialog(app: AppState) {
+    if (HelpGuide.firstOpen) return HelpGuide.Dialog(app)
     val c = T.c
     val mobile = Platform.isMobile
     val startTopic = if (app.editor?.mode == Mode.Oto) OTO_TOPIC else 0
@@ -338,6 +339,78 @@ fun HelpDialog(app: AppState) {
                         }
                     }
                     Divider()
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The short guide the first opened folder shows instead of the whole help (UX spec C5): five things to know, built
+ * from the user's own mouse settings and keys so it stays true whatever they are set to.
+ */
+object HelpGuide {
+    /** Set when the first folder opens; the guide shows once, then F1 opens the whole help. */
+    var firstOpen by mutableStateOf(false)
+
+    private val title = L("Five things to start with", "Пять вещей для начала")
+    private val drag = L("Drag a boundary to move it; {0} and {1} move the selected one a little.",
+        "Перетащите границу, чтобы сдвинуть её; {0} и {1} немного сдвигают выбранную.")
+    private val keys = L("{0} plays, {1} adds a boundary at the cursor, {2} removes the selected one.",
+        "{0} — воспроизвести, {1} — граница у курсора, {2} — убрать выбранное.")
+    private val wheelTime = L("The wheel scrolls through time, Ctrl+wheel zooms; {0} and {1} open the next and previous file.",
+        "Колесо прокручивает по времени, Ctrl+колесо меняет масштаб; {0} и {1} — следующий и предыдущий файл.")
+    private val wheelPhonemes = L("The wheel steps through the phonemes, Shift+wheel scrolls, Ctrl+wheel zooms; {0} and {1} open the next and previous file.",
+        "Колесо переходит по фонемам, Shift+колесо прокручивает, Ctrl+колесо меняет масштаб; {0} и {1} — следующий и предыдущий файл.")
+    private val touchMove = L("One finger scrolls, two fingers zoom.", "Один палец — прокрутка, два — масштаб.")
+    private val touchTap = L("Tap a part to select it; touch near a boundary and drag to move it.",
+        "Коснитесь части, чтобы выбрать её; коснитесь рядом с границей и тяните, чтобы сдвинуть.")
+    private val touchButtons = L("The buttons at the bottom play, move the selected boundary a little, split, remove, name and mark done.",
+        "Кнопки внизу: воспроизвести, немного сдвинуть выбранную границу, разрезать, убрать, назвать и отметить готовым.")
+    private val touchFiles = L("The folder button at the top opens the list of files; ☰ has every other command.",
+        "Кнопка с папкой сверху открывает список файлов; в ☰ — все остальные команды.")
+    private val touchSave = L("The arrow at the top undoes any change; labels are saved when another file is opened.", "Стрелка сверху отменяет любое изменение; разметка сохраняется при переходе к другому файлу.")
+    private val more = L("All of the help ({0}) and every command ({1}) are always at hand.", "Вся справка ({0}) и все команды ({1}) всегда под рукой.")
+    private val allHelp = L("All of the help", "Вся справка")
+
+    // a key that is a punctuation mark is quoted, or "; , and ." would read as a typo
+    private fun key(id: String) = fillKeys("{$id}").let { k -> if (k.length == 1 && !k[0].isLetterOrDigit()) "\"$k\"" else k }
+
+    /** The five lines: for a mouse, what its clicks are set to do; for touch, the gestures. */
+    fun lines(mouse: mlabeler.app.state.MouseSettings, touch: Boolean): List<String> = if (touch) listOf(
+        touchMove(), touchTap(), touchButtons(), touchFiles(), touchSave(),
+    ) else listOf(
+        MouseTitles.onLabels() + ": " + MouseTitles.click().lowercase() + " — " + MouseTitles.action(mouse.tierClick).lowercase() +
+            " · " + MouseTitles.double().lowercase() + " — " + MouseTitles.action(mouse.tierDouble).lowercase(),
+        MouseTitles.onAudio() + ": " + MouseTitles.click().lowercase() + " — " + MouseTitles.action(mouse.audioClick).lowercase() +
+            " · " + MouseTitles.right().lowercase() + " — " + MouseTitles.action(mouse.audioRight).lowercase(),
+        drag.format(key("nudge-left"), key("nudge-right")),
+        keys.format(key("play"), key("split"), key("delete")),
+        (if (mouse.wheel == "phonemes") wheelPhonemes else wheelTime).format(key("next-file"), key("prev-file")),
+    )
+
+    @Composable
+    fun Dialog(app: AppState) {
+        val c = T.c
+        fun close() { firstOpen = false; app.showHelp = false; app.editor?.requestFocus?.invoke() }
+        Overlay({ close() }, 560) {
+            // scrolls on a phone held sideways, where the five lines are taller than the screen
+            Column(Modifier.scrollWithHint().padding(horizontal = 22.dp, vertical = 18.dp)) {
+                androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(title(), color = c.text, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                    IconBtn(Icons.close, S.close()) { close() }
+                }
+                Column(Modifier.padding(top = 10.dp)) {
+                    for ((i, l) in lines(app.settings.mouse, Platform.isMobile).withIndex()) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                        Text("${i + 1}", color = c.accent, fontSize = 13.sp, modifier = Modifier.width(20.dp))
+                        Text(l, color = c.text, fontSize = 13.sp, lineHeight = 20.sp)
+                    }
+                }
+                // keys mean nothing on a touch screen: there the button below opens the whole help
+                if (!Platform.isMobile) Text(more.format(key("help").ifEmpty { "F1" }, key("commands")), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+                Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Btn(S.close(), primary = true) { close() }
+                    Btn(allHelp()) { firstOpen = false }
                 }
             }
         }
