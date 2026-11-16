@@ -680,6 +680,10 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             }
                         }
                         fun twoFingers(ev: PointerEvent) = ev.changes.count { it.pressed } >= 2
+                        // a boundary or marker drag starts past the threshold (Settings → Mouse; 3 dp with a mouse by default,
+                        // the touch slop with a finger, 0 = at once): less than that is a click (UX spec B2)
+                        val dragSlop = ed.app.settings.edit.dragThresholdDp.let { if (it <= 0f) 0f else if (touch) viewConfiguration.touchSlop else it * density }
+                        fun pastDragSlop(p: Offset) = dragSlop <= 0f || (p - down.position).getDistance() >= dragSlop
                         val downTime = timeAt(down.position.x)
 
                         // lines between lanes: the two lanes share their height differently (labels: their row height)
@@ -917,14 +921,16 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                         if (otoMarker != null && !first.buttons.isTertiaryPressed) {
                             val e = ed.oto.current()!!
                             val offset = ed.oto.absolute(e).get(otoMarker) / 1000 - downTime
-                            // with a mouse the marker goes right under the pointer; a finger would hide it, so it keeps its distance
-                            val follow = if (touch) offset else 0.0
+                            // a finger would hide the marker, and past a drag threshold the mouse would make it jump: then it
+                            // keeps its distance to the pointer (without a threshold a mouse puts it right under the pointer)
+                            val follow = if (touch || dragSlop > 0f) offset else 0.0
                             ed.oto.beginDrag()
                             var moved = false
                             while (true) {
                                 val ev = awaitPointerEvent()
                                 val chg = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!chg.pressed) break
+                                if (!moved && !pastDragSlop(chg.position)) continue
                                 if (chg.positionChange() != Offset.Zero) {
                                     moved = true
                                     ed.oto.dragTo(otoMarker, timeAt(chg.position.x) + follow, ev.keyboardModifiers.isShiftPressed)
@@ -933,7 +939,8 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                     chg.consume()
                                 }
                             }
-                            if (moved) ed.oto.endDrag() else ed.oto.dragTo(otoMarker, downTime + offset, false).also { ed.oto.endDrag() }
+                            // a press without a drag is a click: nothing was moved, so nothing is written (or marked done)
+                            ed.oto.endDrag()
                             return@awaitEachGesture
                         }
                         // borders of notes in a notes lane
@@ -965,8 +972,9 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             // drag a boundary
                             val tier = ed.doc?.tiers?.get(bound.tier) as? IntervalTier
                             val offset = (tier?.bounds?.get(bound.bound) ?: downTime) - downTime
-                            // with a mouse the boundary goes right under the pointer; a finger would hide it, so it keeps its distance
-                            val follow = if (touch) offset else 0.0
+                            // a finger would hide the boundary, and past a drag threshold the mouse would make it jump: then it
+                            // keeps its distance to the pointer (without a threshold a mouse puts it right under the pointer)
+                            val follow = if (touch || dragSlop > 0f) offset else 0.0
                             val selectedBefore = ed.selection
                             ed.beginDrag(bound)
                             var moved = false
@@ -981,6 +989,8 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                 }
                                 val chg = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!chg.pressed) break
+                                // a hand never holds the mouse quite still: below the threshold the press is a click
+                                if (!moved && !pastDragSlop(chg.position)) continue
                                 if (chg.positionChange() != Offset.Zero) {
                                     // a part selected by hand goes away as soon as a boundary is moved
                                     if (!moved) ed.range = null

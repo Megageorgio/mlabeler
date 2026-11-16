@@ -115,6 +115,9 @@ data class EditSettings(
     val linked: Boolean = true,
     val loop: Boolean = false,
     val nudgeMs: Float = 5f,
+    /** A boundary or oto marker starts moving once the pointer has gone this far, dp (a finger: the touch slop);
+     *  0 = at once, a mouse then puts it right under the pointer. */
+    val dragThresholdDp: Float = 3f,
     /** The view during playback: "off", "page" (turns the page at the edge) or "keep" (the playhead stays at [followAt]). */
     val follow: String = "off",
     val followAt: Float = 0.5f,

@@ -2032,6 +2032,7 @@ class EditorState(
 
     fun dragTo(ref: BoundRef, time: Double, invertRipple: Boolean, invertLinked: Boolean) {
         val base = dragBase ?: return
+        if (backToStart(base, ref, time)) return
         dragDoc = Edits.moveBound(base, ref, snapToZero(time).coerceIn(0.0, duration), duration, moveOptions(invertRipple, invertLinked))
     }
 
@@ -2054,6 +2055,17 @@ class EditorState(
         val ref = (selection as? Selection.Bound)?.ref ?: return
         val d = committed ?: return
         commit(Edits.moveBound(d, ref, time, duration, moveOptions()))
+    }
+
+    /**
+     * A drag back to where the boundary started (UX spec B2): the labels as they were, without a zero-crossing snap,
+     * so letting go there adds no undo step.
+     */
+    private fun backToStart(base: LabelDoc, ref: BoundRef, time: Double): Boolean {
+        val from = (base.tiers.getOrNull(ref.tier) as? IntervalTier)?.bounds?.getOrNull(ref.bound) ?: return false
+        if (kotlin.math.abs(time - from) > 1e-9) return false
+        dragDoc = null
+        return true
     }
 
     /** Tier the selected part works on, and the inner boundaries inside the part. */

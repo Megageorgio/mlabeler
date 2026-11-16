@@ -1043,6 +1043,7 @@ object MouseTitles {
     val middle = L("Middle click (dragging with it scrolls)", "Щелчок средней кнопкой (с перетаскиванием — прокрутка)")
     val ctrl = L("Ctrl+click", "Ctrl+щелчок")
     val alt = L("Alt+click", "Alt+щелчок")
+    val dragThreshold = L("A boundary starts moving after (0: at once, under the pointer)", "Граница начинает двигаться через (0 — сразу, под указатель)")
     val selectAfterDrag = L("Touching a boundary (moving or pressing it) selects its phoneme: Space plays it, Delete removes it",
         "Касание границы (перетаскивание или нажатие) выделяет её фонему: пробел воспроизводит её, Delete удаляет")
     val audioDeselects = L("A click on the waveform or spectrogram clears the selection (Space plays from there)",
@@ -1079,6 +1080,7 @@ private fun MousePage(app: AppState) {
     fun set(f: (mlabeler.app.state.MouseSettings) -> mlabeler.app.state.MouseSettings) = app.update { it.copy(mouse = f(it.mouse)) }
     Fold(MouseTitles.tool()) {
         SwitchRow(MouseTitles.playIt(), s.edit.cutPlay) { v -> app.update { it.copy(edit = it.edit.copy(cutPlay = v)) } }
+        ValueSlider(MouseTitles.dragThreshold(), s.edit.dragThresholdDp, 0f..12f, "dp", default = mlabeler.app.state.EditSettings().dragThresholdDp) { v -> app.update { it.copy(edit = it.edit.copy(dragThresholdDp = v.roundToInt().toFloat())) } }
         SwitchRow(S.playOnDrag(), s.edit.playOnDrag) { v -> app.update { it.copy(edit = it.edit.copy(playOnDrag = v)) } }
         SwitchRow(MouseTitles.selectAfterDrag(), s.edit.selectAfterDrag) { v -> app.update { it.copy(edit = it.edit.copy(selectAfterDrag = v)) } }
         SwitchRow(MouseTitles.audioDeselects(), s.edit.audioClickDeselects) { v -> app.update { it.copy(edit = it.edit.copy(audioClickDeselects = v)) } }
@@ -1343,6 +1345,8 @@ internal object SettingsHelp {
                 "Какую фонему удаляет Delete и воспроизводит пробел при выбранной границе и какая часть получает имя новой границы."),
 
             h("Mouse", MouseTitles.wheel, "What the wheel does over the picture: scroll in time, or step through phonemes.", "Что делает колесо над картинкой: прокрутка по времени или переход по фонемам."),
+            h("Mouse", MouseTitles.dragThreshold, "So that a hand that wobbles does not move a boundary: below this distance a press is a click. 3 dp by default; 0 moves it at once and puts it under the pointer.",
+                "Чтобы дрогнувшая рука не сдвигала границу: на меньшем расстоянии нажатие считается щелчком. По умолчанию 3 dp; 0 — сдвиг сразу, граница встаёт под указатель."),
             h("Mouse", MouseTitles.playIt, "After a boundary is added with the mouse, the part before it plays.", "После добавления границы мышью проигрывается часть перед ней."),
             h("Mouse", MouseTitles.selectAfterDrag, "Pressing or moving a boundary selects its phoneme, so Space plays it right away.", "Нажатие или сдвиг границы выбирает её фонему — пробел сразу её воспроизводит."),
             h("Mouse", MouseTitles.audioDeselects, "A click on the audio clears the selected phoneme; Space then plays from the click.", "Щелчок по звуку снимает выбор фонемы; пробел затем воспроизводит с места щелчка."),
