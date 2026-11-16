@@ -431,8 +431,8 @@ data class AppSettings(
     val layoutPresets: Map<String, LayoutSettings> = emptyMap(),
     /** The short guide was shown once. */
     val seenHelp: Boolean = false,
-    /** A tip about a less obvious feature at every start. */
-    val tipsAtStart: Boolean = true,
+    /** A tip about a less obvious feature at every start; off by default (UX spec C5), Help → Tip of the day any time. */
+    val tipsAtStart: Boolean = false,
     /** How the interface moves: "normal", "reduced" or "off" (see [mlabeler.app.ui.Motion]). */
     val animations: String = "normal",
     /** Jumps of the view (to a selection, a found place, a difference) glide instead of happening at once. */
