@@ -267,56 +267,8 @@ private fun EditorBody(app: AppState, ed: EditorState) {
 
 @Composable
 private fun TopBar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetails: Boolean, toggleOverlay: () -> Unit) {
-    val c = T.c
-    val s = app.settings
-    val item = ed.item
-    // left: files and the title; middle: tools, scrolling when they do not fit; right: always visible.
-    // Small buttons (the default on computers) need no more height than the two lines of the title.
-    val barH = when {
-        s.toolbar.big -> if (Platform.isMobile) 44.dp else 46.dp
-        else -> if (Platform.isMobile) 44.dp else 40.dp
-    }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = barH).background(c.panel).padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // folds the left side away; only there when some panel lives on the left
-        if (s.layout.panelsOn("left").isNotEmpty()) IconBtn(Icons.panelLeft, Commands.leftSide.title(), active = s.layout.sideVisible("left")) { Commands.leftSide.run(ed, app) }
-        Spacer(Modifier.width(6.dp))
-        Column(Modifier.widthIn(min = 60.dp, max = 260.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    item?.let { Paths.name(it.audioPath) } ?: Paths.name(ed.workspace.root),
-                    color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                )
-                if (ed.dirty) Text(" •", color = c.accent, fontSize = 14.sp)
-            }
-            // folder name and what is labelled there; a click opens the folder settings
-            Text(
-                Paths.name(ed.workspace.root) + "  ·  " + kindTitle(ed.mode),
-                color = c.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable { app.showWorkspace = true },
-            )
-        }
-        Spacer(Modifier.width(6.dp))
-        val toolsScroll = rememberScrollState()
-        androidx.compose.runtime.SideEffect { EditorProbe.toolbar = toolsScroll }
-        ScrollRow(Modifier.weight(1f).padding(vertical = 1.dp), toolsScroll, horizontalArrangement = Arrangement.End) {
-            ToolbarGroupsRow(app, ed)
-        }
-        Sep()
-        if (wc == WidthClass.Expanded) {
-            EnvironmentButton(app)
-            Spacer(Modifier.width(4.dp))
-        }
-        IconBtn(Icons.settings, S.settings(), Commands.settings.keyLabel) { app.showSettings = true }
-        if (!s.menuBar || Platform.isMobile) MenuButton(app, ed)
-        if (wc == WidthClass.Medium) {
-            IconBtn(Icons.panelRight, S.toggleInspector(), active = overlayDetails) { toggleOverlay() }
-        } else {
-            if (s.layout.panelsOn("right").isNotEmpty()) IconBtn(Icons.panelRight, Commands.rightSide.title(), active = s.layout.sideVisible("right")) { Commands.rightSide.run(ed, app) }
-        }
-    }
+    // one continuous bar in three zones (Toolbar.kt)
+    TopToolbar(app, ed, wc, overlayDetails, toggleOverlay)
 }
 
 @Composable
