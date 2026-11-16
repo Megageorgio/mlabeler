@@ -229,8 +229,8 @@ internal fun barGroups(app: AppState, ed: EditorState): List<BarGroup> {
     }
 }
 
-/** Groups shown in the left zone, next to the file, instead of with the tools. */
-private val leftGroups: Set<String> = emptySet()
+/** The previous and next file arrows sit on both sides of the file's name. */
+private val leftGroups = setOf(ToolbarGroups.FILES)
 
 /** Playback controls sit over the middle of the canvas, with the time readout. */
 private val centreGroups = setOf(ToolbarGroups.PLAY, ToolbarGroups.LOOP)
@@ -258,36 +258,51 @@ fun TopToolbar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetails: B
         barHeight(big, labels), Modifier.background(c.panel),
         left = { LeftZone(app, ed, groups.filter { it.id in leftGroups }) },
         centre = { CentreZone(app, ed, groups.filter { it.id in centreGroups }, labels, big) },
-        right = { RightZone(app, ed, wc, groups.filter { it.id !in centreGroups && it.id !in leftGroups }, labels, big, overlayDetails, toggleOverlay) },
+        right = { RightZone(app, ed, wc, rightOrder(groups.filter { it.id !in centreGroups && it.id !in leftGroups }, s.toolbar.order.isEmpty()), labels, big, overlayDetails, toggleOverlay) },
     )
 }
 
-/** The file being labelled and the panel on the left. */
+private val fileTipT = L("{0}\nFolder: {1}\nLabelled: {2}\nFile {3} of {4}", "{0}\nПапка: {1}\nРазметка: {2}\nФайл {3} из {4}")
+private val unsavedT = L("Unsaved changes", "Есть несохранённые изменения")
+private val doneT = L("Marked done", "Отмечен готовым")
+
+/**
+ * The panel on the left, then the file as one element: "‹ name ›" with the previous and next file attached, an
+ * unsaved dot and a done tick by the name, its place in the folder muted after it. The folder and what is labelled
+ * there are in its tooltip (and in the window title and the details panel); a click opens the folder settings.
+ */
 @Composable
 private fun LeftZone(app: AppState, ed: EditorState, groups: List<BarGroup>) {
     val c = T.c
     val s = app.settings
     val item = ed.item
+    val files = groups.firstOrNull { it.id == ToolbarGroups.FILES }?.actions.orEmpty()
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (s.layout.panelsOn("left").isNotEmpty()) {
             BarBtn(BarAction("left-side", Icons.panelLeft, ToolLabels.more, Commands.leftSide.title(), Commands.leftSide.keyLabel,
                 toggle = true, on = s.layout.sideVisible("left")) { Commands.leftSide.run(ed, app) }, labels = false, big = false)
+            Spacer(Modifier.width(4.dp))
         }
-        Spacer(Modifier.width(6.dp))
-        Column(Modifier.widthIn(min = 60.dp, max = 260.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    item?.let { mlabeler.core.io.Paths.name(it.audioPath) } ?: mlabeler.core.io.Paths.name(ed.workspace.root),
-                    color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                )
-                if (ed.dirty) Text(" •", color = c.accent, fontSize = 14.sp)
+        files.firstOrNull()?.let { BarIcon(it, big = false) }
+        val name = item?.let { mlabeler.core.io.Paths.name(it.audioPath) } ?: mlabeler.core.io.Paths.name(ed.workspace.root)
+        val folder = mlabeler.core.io.Paths.name(ed.workspace.root)
+        val n = ed.index + 1
+        val total = ed.items.size
+        Tip(fileTipT.format(name, folder, kindTitle(ed.mode), if (n > 0) n else "–", total)) {
+            Row(
+                Modifier.widthIn(max = 280.dp).clip(RoundedCornerShape(c.radius)).clickable { app.showWorkspace = true }.padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(name, color = c.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (ed.dirty) Tip(unsavedT()) { Text(" •", color = c.accent, fontSize = 14.sp) }
+                if (item != null && ed.marks(item).done) Tip(doneT()) {
+                    Icon(Icons.check, doneT(), tint = c.accent, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+                }
+                if (total > 0) Text("  $n/$total".replace(" 0/", " –/"), color = c.muted, fontSize = 12.sp, maxLines = 1, softWrap = false,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
             }
-            Text(
-                mlabeler.core.io.Paths.name(ed.workspace.root) + "  ·  " + kindTitle(ed.mode),
-                color = c.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable { app.showWorkspace = true },
-            )
         }
+        files.getOrNull(1)?.let { BarIcon(it, big = false) }
     }
 }
 
@@ -300,6 +315,10 @@ private fun CentreZone(app: AppState, ed: EditorState, groups: List<BarGroup>, l
         TimeReadout(ed)
     }
 }
+
+/** Undo and redo close the editing tools, by the window's controls, unless the user ordered the groups. */
+private fun rightOrder(groups: List<BarGroup>, byDefault: Boolean): List<BarGroup> =
+    if (!byDefault) groups else groups.sortedBy { if (it.id == ToolbarGroups.HISTORY) 1 else 0 }
 
 /** The editing tools in the user's order, then the window's own controls (settings, menus, the right panel). */
 @Composable
