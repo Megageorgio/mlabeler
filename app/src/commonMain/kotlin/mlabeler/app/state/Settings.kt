@@ -506,11 +506,18 @@ data class AppSettings(
     }
 }
 
-/** Items of the status bar (ids of [mlabeler.app.ui.StatusItems]) on each side, in order; the others are hidden. */
-@Serializable
+/**
+ * Items of the status bar (ids of [mlabeler.app.ui.StatusItems]) on each side, in order; the others are hidden.
+ * By default (UX spec C5): where the cursor is, the selection and its length, files done, problems and the scale;
+ * the work timers, the phoneme number and the help link are hidden (Settings → Interface → Status bar).
+ */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@kotlinx.serialization.KeepGeneratedSerializer
+@Serializable(with = StatusSettingsJson::class)
 data class StatusSettings(
-    val left: List<String> = listOf("entry", "done", "session", "worktime", "range"),
-    val right: List<String> = listOf("work", "problems", "help", "zoom"),
+    val left: List<String> = listOf("cursor", "phoneme", "range"),
+    // "work" shows only while something runs (analysis, the toolkit with its stop button)
+    val right: List<String> = listOf("work", "done", "problems", "zoom"),
     val percent: Boolean = true,
 ) {
     /** Puts [id] at the end of [side] ("left", "right"; "" hides it). */
@@ -528,6 +535,35 @@ data class StatusSettings(
             return l.toMutableList().also { it.removeAt(i); it.add(j, id) }
         }
         return copy(left = shift(left), right = shift(right))
+    }
+
+    companion object {
+        /** The items before UX C5, as that version's defaults. */
+        val leftBefore = listOf("entry", "done", "session", "worktime", "range")
+        val rightBefore = listOf("work", "problems", "help", "zoom")
+    }
+}
+
+/**
+ * The status bar in settings.json. Files written before UX C5 have no "v": there a side the user arranged comes
+ * with the other side as it then was (left out because it was that version's default); a file where neither side
+ * was arranged gets today's items. Newer files carry "v": a field missing is today's default.
+ */
+internal object StatusSettingsJson : kotlinx.serialization.json.JsonTransformingSerializer<StatusSettings>(StatusSettings.generatedSerializer()) {
+    private const val V = "v"
+
+    override fun transformSerialize(element: kotlinx.serialization.json.JsonElement) =
+        if (element is kotlinx.serialization.json.JsonObject) kotlinx.serialization.json.JsonObject(element + (V to kotlinx.serialization.json.JsonPrimitive(2))) else element
+
+    override fun transformDeserialize(element: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement {
+        if (element !is kotlinx.serialization.json.JsonObject) return element
+        if (V in element) return kotlinx.serialization.json.JsonObject(element - V)
+        if ("left" !in element && "right" !in element) return element
+        fun array(l: List<String>) = kotlinx.serialization.json.JsonArray(l.map { kotlinx.serialization.json.JsonPrimitive(it) })
+        val m = element.toMutableMap()
+        if ("left" !in m) m["left"] = array(StatusSettings.leftBefore)
+        if ("right" !in m) m["right"] = array(StatusSettings.rightBefore)
+        return kotlinx.serialization.json.JsonObject(m)
     }
 }
 

@@ -62,7 +62,7 @@ class ChromeShotsTest {
     /** The interface before C5: the "basic" environment with the status bar it had. */
     private fun classic(base: AppSettings): AppSettings =
         Environments.apply(base, Environments.byId("basic")!!).copy(
-            status = StatusSettings(listOf("entry", "done", "session", "worktime", "range"), listOf("work", "problems", "help", "zoom")),
+            status = StatusSettings(StatusSettings.leftBefore, StatusSettings.rightBefore),
         )
 
     /** A new user who closes the first-start dialog: the environment it applies. */
