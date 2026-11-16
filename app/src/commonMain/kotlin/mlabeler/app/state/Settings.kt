@@ -127,6 +127,10 @@ data class EditSettings(
     val saveOnSwitch: Boolean = true,
     val newFormat: LabelFormat = LabelFormat.Lab,
     val otoLockedDrag: Boolean = true,
+    /** How far from a boundary (or oto marker) a mouse press grabs it, dp. */
+    val grabRadiusDp: Float = 8f,
+    /** The label text near a boundary grabs it too: a press in the top of a lane within 10 dp of it. */
+    val labelHandle: Boolean = true,
     /** oto: after a marker is moved by hand: "none", "next" (the next entry), "done" (marked done) or "done-next". */
     val otoAfterEdit: String = "none",
     /** Only after this marker ([mlabeler.core.format.OtoMarker] name); empty = any. */
@@ -361,8 +365,8 @@ data class AppSettings(
     val animations: String = "normal",
     /** Jumps of the view (to a selection, a found place, a difference) glide instead of happening at once. */
     val smoothView: Boolean = true,
-    /** The boundary under the pointer is drawn thicker before it is grabbed. */
-    val hoverBoundary: Boolean = false,
+    /** The boundary under the pointer is drawn thicker before it is grabbed (shows what a press would move). */
+    val hoverBoundary: Boolean = true,
     /** What autolabel, a plugin, undo or redo changed glows for a moment. */
     val flashChanges: Boolean = true,
     /** The tip the next start shows. */

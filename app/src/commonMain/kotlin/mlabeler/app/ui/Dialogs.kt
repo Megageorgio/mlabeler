@@ -1054,6 +1054,8 @@ object MouseTitles {
         "Delete на выбранной границе убирает эту фонему, пробел её проигрывает, а новая граница создаёт её (эта часть получает новое название).")
     val ownerEnd = L("that ends at it", "которая на ней заканчивается")
     val ownerStart = L("that starts at it", "которая с неё начинается")
+    val grabRadius = L("A press grabs a boundary within", "Нажатие захватывает границу в пределах")
+    val labelHandle = L("The label text near a boundary grabs it too", "Подпись рядом с границей тоже её захватывает")
 
     fun action(id: String): String = when (id) {
         mlabeler.app.state.MouseActions.NONE -> L("Nothing", "Ничего")()
@@ -1084,6 +1086,8 @@ private fun MousePage(app: AppState) {
         SwitchRow(S.playOnDrag(), s.edit.playOnDrag) { v -> app.update { it.copy(edit = it.edit.copy(playOnDrag = v)) } }
         SwitchRow(MouseTitles.selectAfterDrag(), s.edit.selectAfterDrag) { v -> app.update { it.copy(edit = it.edit.copy(selectAfterDrag = v)) } }
         SwitchRow(MouseTitles.audioDeselects(), s.edit.audioClickDeselects) { v -> app.update { it.copy(edit = it.edit.copy(audioClickDeselects = v)) } }
+        ValueSlider(MouseTitles.grabRadius(), s.edit.grabRadiusDp, 2f..20f, "dp", default = mlabeler.app.state.EditSettings().grabRadiusDp) { v -> app.update { it.copy(edit = it.edit.copy(grabRadiusDp = v.roundToInt().toFloat())) } }
+        SwitchRow(MouseTitles.labelHandle(), s.edit.labelHandle) { v -> app.update { it.copy(edit = it.edit.copy(labelHandle = v)) } }
     }
     Fold(MouseTitles.wheel()) {
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1269,8 +1273,8 @@ internal object SettingsHelp {
                 "Переход к выделению, результату поиска, месту проверки или расхождению сравнения плавно сдвигает вид (быстрее при уменьшенных анимациях)."),
             h("Interface", flashChangesT, "The intervals that changed glow in the accent colour and fade out in about a second.",
                 "Изменившиеся интервалы подсвечиваются цветом акцента и гаснут примерно за секунду."),
-            h("Interface", hoverBoundaryT, "Before you grab a boundary, the one that would move is drawn thicker. Off by default.",
-                "Перед захватом границы та, что будет сдвинута, рисуется толще. По умолчанию выключено."),
+            h("Interface", hoverBoundaryT, "Before you grab a boundary, the one that would move is drawn thicker. On by default.",
+                "Перед захватом границы та, что будет сдвинута, рисуется толще. По умолчанию включено."),
             h("Interface", tipsAtStartT, "At every start a tip about a less obvious feature or setting; Help → Tip of the day shows them any time.",
                 "При каждом запуске — совет о неочевидной функции или настройке; Справка → Совет дня показывает их в любое время."),
             h("Interface", MenuTitles.statusBar, "The line at the bottom: phoneme number, done files, scale and more; below it you choose what it shows.",
@@ -1353,6 +1357,10 @@ internal object SettingsHelp {
             h("Mouse", MouseTitles.audioDeselects, "A click on the audio clears the selected phoneme; Space then plays from the click.", "Щелчок по звуку снимает выбор фонемы; пробел затем воспроизводит с места щелчка."),
             h("Mouse", MouseTitles.onLabels, "What each click does on the label lanes: select, play, rename, split…", "Что делает каждый щелчок на полосах разметки: выбрать, проиграть, переименовать, разрезать…"),
             h("Mouse", MouseTitles.onAudio, "What each click does on the waveform and spectrogram.", "Что делает каждый щелчок на волне и спектрограмме."),
+            h("Mouse", MouseTitles.grabRadius, "How close to a boundary a mouse press has to be to grab it. 8 dp by default.",
+                "Насколько близко к границе надо нажать мышью, чтобы её захватить. По умолчанию 8 dp."),
+            h("Mouse", MouseTitles.labelHandle, "A press on the label text at the top of a lane, within 10 dp of a boundary, grabs the boundary.",
+                "Нажатие на подпись в верхней части полосы в пределах 10 dp от границы захватывает границу."),
 
             h("Checks", S.shortThreshold, "Phonemes shorter than this are marked (pauses are not).", "Фонемы короче этого отмечаются (паузы — нет)."),
             h("Checks", S.phonemeSet, "Phonemes outside this set are marked as unknown. Empty: any name is allowed. The buttons below fill it from a dictionary.",

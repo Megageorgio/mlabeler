@@ -600,7 +600,8 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                     val t = ed.viewStart + ch.position.x / ed.pixelsPerSecond
                                     ed.cursor = t
                                     val r = g.region(ch.position.y, 8 * density)
-                                    val hb = if (ed.app.settings.hoverBoundary && ed.mode == Mode.Labels) hitBound(ed, g, r, ch.position.x, 6 * density) else null
+                                    val near = hitBound(ed, g, r, ch.position.x, grabReach(ed, g, ch.position.y, false, density))
+                                    val hb = if (ed.app.settings.hoverBoundary && ed.mode == Mode.Labels) near else null
                                     if (hb != ed.hoverBound) ed.hoverBound = hb
                                     // the brush of sound editing shows its circle over the spectrogram
                                     val onSpec = ed.soundMode && ed.brush && g.specBottom > g.specTop && ch.position.y in g.specTop..g.specBottom
@@ -608,8 +609,8 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                     hoverIcon = when {
                                         onSpec -> PointerIcon.Crosshair
                                         r is Region.LaneSplit -> PointerIcon.Hand
-                                        hitBound(ed, g, r, ch.position.x, 6 * density) != null -> resizeHorizontalIcon
-                                        hitOto(ed, g, r, ch.position.x, 6 * density) != null -> resizeHorizontalIcon
+                                        near != null -> resizeHorizontalIcon
+                                        hitOto(ed, g, r, ch.position.x, grabMouse(ed) * density) != null -> resizeHorizontalIcon
                                         // the selected part can be dragged with its boundaries
                                         (r == Region.Wave || r == Region.Spec) && ed.mode == Mode.Labels &&
                                             ed.range?.let { (a, b) -> t > a && t < b } == true -> PointerIcon.Hand
@@ -657,7 +658,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                         val first = currentEvent
                         val touch = down.type == PointerType.Touch || down.type == PointerType.Stylus
                         val g = geom(size, density, layoutState.value, ed.laneTiers())
-                        val grab = (if (touch) 20f else 6f) * density
+                        val grab = grabReach(ed, g, down.position.y, touch, density)
                         val region = g.region(down.position.y, (if (touch) 16f else 8f) * density)
                         val mods = first.keyboardModifiers
                         fun timeAt(x: Float) = ed.viewStart + x / ed.pixelsPerSecond
