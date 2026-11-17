@@ -56,4 +56,73 @@ class ToolbarOverflowTest {
             File(Platform.dataDir(), "settings.json").delete()
         }
     }
+
+    /**
+     * The bar as on a phone or tablet: big labelled buttons, the size dropdown, the menu button instead of the menu
+     * bar, at the interface [scale].
+     */
+    private fun touch(language: String, scale: Float) = shots.labelled(language).let {
+        it.copy(scale = scale, menuBar = false, toolbar = it.toolbar.copy(groups = mlabeler.app.state.ToolbarGroups.simple, labels = true, big = true, scaleButton = true))
+    }
+
+    /** Controls of the top bar whose bounds cross, or that stick out of the window, in the last frame of [name]. */
+    private fun clashes(root: File, out: File, name: String, width: Int, height: Int, settings: mlabeler.app.state.AppSettings): List<String> = runBlocking {
+        EditorProbe.bar.clear()
+        EditorProbe.recordBar = true
+        var bar = emptyMap<String, androidx.compose.ui.geometry.Rect>()
+        try {
+            // taken while the last frame is still on: closing the scene takes every control out of the probe
+            shots.shoot(root, out, name, width, height, settings, inspect = { bar = EditorProbe.bar.toMap() })
+        } finally {
+            EditorProbe.recordBar = false
+            EditorProbe.bar.clear()
+        }
+        assertTrue(bar.size >= 5, "$name: the probe saw the bar's controls (${bar.keys})")
+        val bad = mutableListOf<String>()
+        for ((id, r) in bar) if (r.left < -0.5f || r.right > width + 0.5f) bad += "$name: $id at $r is outside the window"
+        val ids = bar.keys.sorted()
+        for (i in ids.indices) for (j in i + 1 until ids.size) {
+            val a = bar.getValue(ids[i])
+            val b = bar.getValue(ids[j])
+            // more than half a pixel of shared area each way: touching edges are fine
+            val w = minOf(a.right, b.right) - maxOf(a.left, b.left)
+            val h = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+            if (w > 0.5f && h > 0.5f) bad += "$name: ${ids[i]} $a overlaps ${ids[j]} $b"
+        }
+        bad
+    }
+
+    /**
+     * No two controls of the top bar share a place, whatever gives way into the overflow menu: on the emulator the
+     * bar's "⋯ More" once stood on top of the size dropdown. The emulator frame (Mintaka_QA_API26: 1920 x 1080 px at
+     * 420 dpi, so 731 x 411 dp, and 80% interface size, so the bar is laid out in 914 x 514) goes into
+     * build/ux-shots/toolbar with the other pictures.
+     */
+    @Test fun barControlsNeverOverlap() = runBlocking {
+        val root = Files.createTempDirectory("mlabeler-fit-src-").toFile()
+        val throwaway = Files.createTempDirectory("mlabeler-fit-").toFile()
+        val here = File(System.getProperty("user.dir")).absoluteFile
+        val out = (if (here.name == "app") here.parentFile else here).resolve("build/ux-shots/toolbar").also { it.mkdirs() }
+        try {
+            shots.writeFolder(root)
+            val bad = mutableListOf<String>()
+            // the tests draw at 1 px per dp, so the window is the emulator's size in dp; the interface size (80%)
+            // is applied inside, as on the device
+            val dpW = 1920 * 160 / 420
+            val dpH = 1080 * 160 / 420
+            for (lang in listOf("en", "ru")) bad += clashes(root, out, "emulator-1920x1080-420dpi-80-$lang", dpW, dpH, touch(lang, 0.8f))
+            // the same bar across widths, where groups give way one by one, and the computer's styles
+            // from 700: a narrower window is the compact editor, with no top bar
+            for (w in 700..1500 step 25) bad += clashes(root, throwaway, "touch-$w", w, 600, touch("en", 1f))
+            for (w in 700..1500 step 100) {
+                bad += clashes(root, throwaway, "labelled-$w", w, 700, shots.labelled("en"))
+                bad += clashes(root, throwaway, "quiet-$w", w, 700, shots.quiet("en"))
+            }
+            assertTrue(bad.isEmpty(), "controls of the top bar overlap:\n" + bad.joinToString("\n"))
+        } finally {
+            root.deleteRecursively()
+            throwaway.deleteRecursively()
+            File(Platform.dataDir(), "settings.json").delete()
+        }
+    }
 }
