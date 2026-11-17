@@ -136,7 +136,8 @@ class ChromeShotsTest {
                 assertTrue(size.height > 0, "the timeline was laid out")
                 val g = withContext(Dispatchers.Main) { geom(size, shot.density, app.settings.layout, ed.laneTiers()) }
                 val audio = (g.waveBottom - g.waveTop) + (g.specBottom - g.specTop)
-                Measure(audio.toDouble() / shot.height, EditorProbe.toolbar?.maxValue ?: 0)
+                // sideways scroll (the phone bar) or groups put into the overflow menu (the top bar): either means it did not fit
+                Measure(audio.toDouble() / shot.height, (EditorProbe.toolbar?.maxValue ?: 0) + EditorProbe.collapsed)
             } finally {
                 scene.close()
             }
@@ -148,7 +149,7 @@ class ChromeShotsTest {
 
     private fun report(results: Map<String, Measure>): String = results.entries.joinToString("\n") { (k, m) ->
         "$k: waveform + spectrogram ${"%.1f".format(m.share * 100)}% of the window height, toolbar " +
-            (if (m.overflowPx > 0) "overflows by ${m.overflowPx} px" else "fits")
+            (if (m.overflowPx > 0) "does not fit (${m.overflowPx} px scrolled or groups in the overflow menu)" else "fits")
     }
 
     @Test fun theDefaultEditorGivesTheRoomToTheAudio() = runBlocking {

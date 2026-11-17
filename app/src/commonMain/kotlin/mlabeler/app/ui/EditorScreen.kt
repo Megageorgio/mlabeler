@@ -80,11 +80,13 @@ enum class WidthClass { Compact, Medium, Expanded }
 
 /**
  * Where the editor's room went, for the layout tests (UX spec C5): the size of the timeline and the scroll of the
- * toolbar (a max value above 0 means its buttons don't fit). Plain fields written after layout; nothing observes them.
+ * toolbar (a max value above 0 means its buttons don't fit; groups put into its overflow menu). Plain fields written after layout; nothing observes them.
  */
 internal object EditorProbe {
     var timeline: androidx.compose.ui.unit.IntSize = androidx.compose.ui.unit.IntSize.Zero
     var toolbar: androidx.compose.foundation.ScrollState? = null
+    /** Toolbar groups that gave way into the overflow menu at the last layout. */
+    var collapsed: Int = 0
 }
 
 fun widthClass(width: Dp) = when {

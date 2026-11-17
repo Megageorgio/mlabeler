@@ -128,8 +128,14 @@ internal class BarAction(
     /** Play: the one button of the bar with a filled accent background. */
     val primary: Boolean = false,
     val custom: (@Composable (labels: Boolean, big: Boolean) -> Unit)? = null,
+    /** In the overflow menu: a submenu instead of one item (the language of quick labelling). */
+    val submenu: (() -> List<MenuEntry>)? = null,
     val onClick: () -> Unit = {},
 )
+
+/** The action as an entry of the overflow menu: toggles with their check mark, keys on the right. */
+internal fun BarAction.menuEntry(): MenuEntry =
+    submenu?.let { MSub(title, it()) } ?: MItem(title.substringBefore(" — "), keys, checked = if (toggle) on else null, enabled = enabled) { onClick() }
 
 internal class BarGroup(val id: String, val actions: List<BarAction>)
 
@@ -234,6 +240,16 @@ private val leftGroups = setOf(ToolbarGroups.FILES)
 
 /** Playback controls sit over the middle of the canvas, with the time readout. */
 private val centreGroups = setOf(ToolbarGroups.PLAY, ToolbarGroups.LOOP)
+
+/**
+ * Which group gives way first when the window is narrow: the ones at the front of this list go into the overflow
+ * menu before the editing tools that are used all the time.
+ */
+internal val collapseOrder = listOf(
+    ToolbarGroups.EXTRAS, ToolbarGroups.ZOOM, ToolbarGroups.VIEW, ToolbarGroups.MARKS, ToolbarGroups.QUICK,
+    ToolbarGroups.AUTO, ToolbarGroups.SOUND, ToolbarGroups.SAVE, ToolbarGroups.EDIT_MORE, ToolbarGroups.FILES,
+    ToolbarGroups.HISTORY, ToolbarGroups.MODES, ToolbarGroups.EDIT,
+)
 
 /** Height of the one toolbar row: the labelled style needs two lines inside a button, icons alone do not. */
 internal fun barHeight(big: Boolean, labels: Boolean): Dp = when {
@@ -352,18 +368,64 @@ private fun RightZone(
     }
 }
 
-/** Groups of buttons, separated by spacing and a hairline instead of a box around each. */
+/**
+ * Groups of buttons, separated by spacing and a hairline instead of a box around each. When they do not fit, the
+ * least important ones ([collapseOrder]) give way into one "⋯" menu at the end: the bar never scrolls sideways
+ * and never wraps.
+ */
 @Composable
 private fun GroupsRow(app: AppState, ed: EditorState, groups: List<BarGroup>, labels: Boolean, big: Boolean, modifier: Modifier = Modifier) {
-    val scroll = androidx.compose.foundation.rememberScrollState()
-    androidx.compose.runtime.SideEffect { EditorProbe.toolbar = scroll }
-    ScrollRow(modifier, scroll) {
-        for ((i, g) in groups.withIndex()) {
-            // a group split off another (save off the files…) stays next to it without a line between
-            if (i > 0) { if (ToolbarGroups.splitFrom[groups[i - 1].id] == g.id) Spacer(Modifier.width(2.dp)) else BarDivider() }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (labels) 2.dp else 1.dp)) {
-                for (act in g.actions) BarBtn(act, labels, big)
+    androidx.compose.ui.layout.SubcomposeLayout(modifier) { cs ->
+        val loose = Constraints(0, Constraints.Infinity, 0, cs.maxHeight)
+        // each group with the line before it, measured on its own
+        val parts = groups.mapIndexed { i, g ->
+            subcompose(g.id) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // a group split off another (save off the files…) stays next to it without a line between
+                    if (i > 0) { if (ToolbarGroups.splitFrom[groups[i - 1].id] == g.id) Spacer(Modifier.width(2.dp)) else BarDivider() }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (labels) 2.dp else 1.dp)) {
+                        for (act in g.actions) BarBtn(act, labels, big)
+                    }
+                }
+            }.first().measure(loose)
+        }
+        val moreW = (if (labels && big) 52.dp else if (big) 40.dp else 32.dp).roundToPx() + 12.dp.roundToPx()
+        val hidden = mutableSetOf<String>()
+        fun width() = parts.withIndex().filter { groups[it.index].id !in hidden }.sumOf { it.value.width } + (if (hidden.isEmpty()) 0 else moreW)
+        val order = collapseOrder.filter { id -> groups.any { it.id == id } } + groups.map { it.id }.filter { it !in collapseOrder }
+        for (id in order) { if (width() <= cs.maxWidth) break; hidden.add(id) }
+        EditorProbe.collapsed = hidden.size
+        val more = if (hidden.isEmpty()) null else subcompose("more") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BarDivider()
+                OverflowMenu(groups.filter { it.id in hidden }, labels, big)
             }
+        }.first().measure(loose)
+        val shown = parts.withIndex().filter { groups[it.index].id !in hidden }.map { it.value }
+        val w = (shown.sumOf { it.width } + (more?.width ?: 0)).coerceAtMost(cs.maxWidth)
+        val h = cs.maxHeight.takeIf { it != Constraints.Infinity } ?: (shown.maxOfOrNull { it.height } ?: 0)
+        layout(w, h) {
+            var x = 0
+            for (p in shown) { p.place(x, (h - p.height) / 2); x += p.width }
+            more?.place(x, (h - more.height) / 2)
+        }
+    }
+}
+
+/** "⋯": the groups that gave way, in their order, built only while open. */
+@Composable
+private fun OverflowMenu(groups: List<BarGroup>, labels: Boolean, big: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    if (open) MenuCatcher({ open = false })
+    Box {
+        BarBtn(BarAction("more", Icons.more, ToolLabels.more, S.more()) { open = true }, labels, big)
+        MenuPopup(open) {
+            MenuItems(buildList {
+                for ((i, g) in groups.withIndex()) {
+                    if (i > 0) add(MSep)
+                    for (a in g.actions) add(a.menuEntry())
+                }
+            }) { open = false }
         }
     }
 }
@@ -523,7 +585,12 @@ private val quickPhonemesT = L("Place the phonemes already there (only their bou
 private val quickLanguageHint = L("Language of the singing for quick labelling", "Язык пения для быстрой разметки")
 
 /** The language of quick labelling: its code; a tap opens the list of the model's languages. */
-private fun quickLanguageAction(app: AppState) = BarAction("quick-language", Icons.tag, ToolLabels.language, quickLanguageHint(), custom = { labels, big ->
+private fun quickLanguageAction(app: AppState) = BarAction("quick-language", Icons.tag, ToolLabels.language, quickLanguageHint(), submenu = {
+    val lang = mlabeler.app.state.QuickLabel.language(app.settings)
+    val use = app.settings.quick.usePhonemes
+    listOf<MenuEntry>(MItem(quickPhonemesT(), checked = use) { app.update { it.copy(quick = it.quick.copy(usePhonemes = !use)) } }, MSep) +
+        mlabeler.app.state.QuickLabel.languages().map { (code, name) -> MItem("$name  ·  $code", checked = code == lang) { app.update { it.copy(quick = it.quick.copy(language = code)) } } }
+}, custom = { labels, big ->
     QuickLanguageTool(app, labels, big)
 })
 

@@ -122,6 +122,7 @@ class ToolbarShotsTest {
             // wide enough for every labelled group, the language dropdown included
             shoot(root, out, "labelled-1920x1080-en", 1920, 1080, labelled("en"))
             shoot(root, out, "narrow-1000x700-en", 1000, 700, quiet("en"))
+            shoot(root, out, "narrow-720x700-en", 720, 700, quiet("en"))
             shoot(root, out, "labelled-narrow-1000x700-en", 1000, 700, labelled("en"))
             shoot(root, out, "playing-1366x768-en", 1366, 768, quiet("en")) { fakePlaying(it, 2.345) }
             shoot(root, out, "selection-1366x768-en", 1366, 768, quiet("en")) { it.selectInterval(IntervalRef(0, 3), reveal = false) }
