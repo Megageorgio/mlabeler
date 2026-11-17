@@ -58,6 +58,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -74,6 +77,17 @@ import mlabeler.app.theme.T
 import mlabeler.core.io.Paths
 
 enum class WidthClass { Compact, Medium, Expanded }
+
+/**
+ * Where the editor's room went, for the layout tests (UX spec C5): the size of the timeline and the scroll of the
+ * toolbar (a max value above 0 means its buttons don't fit; groups put into its overflow menu). Plain fields written after layout; nothing observes them.
+ */
+internal object EditorProbe {
+    var timeline: androidx.compose.ui.unit.IntSize = androidx.compose.ui.unit.IntSize.Zero
+    var toolbar: androidx.compose.foundation.ScrollState? = null
+    /** Toolbar groups that gave way into the overflow menu at the last layout. */
+    var collapsed: Int = 0
+}
 
 fun widthClass(width: Dp) = when {
     width < 700.dp -> WidthClass.Compact
@@ -197,7 +211,11 @@ private fun WideEditor(app: AppState, ed: EditorState, wc: WidthClass) {
                         VSplitter(!app.settings.layout.locked) { d -> app.update { it.copy(layout = it.layout.copy(filesWidth = (it.layout.filesWidth + d).coerceIn(180f, 520f))) } }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxHeight()) {
+                // where the canvas is, for the playback controls over its middle (read while laying out the bar)
+                Box(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { lc ->
+                    val x = lc.positionInRoot().x
+                    CanvasBounds.left = x; CanvasBounds.right = x + lc.size.width
+                }) {
                     EditorBody(app, ed)
                 }
                 androidx.compose.animation.AnimatedVisibility(right.isNotEmpty(), enter = enter(false), exit = exit(false)) {
@@ -235,7 +253,7 @@ private fun EditorBody(app: AppState, ed: EditorState) {
     Column(Modifier.fillMaxSize()) {
     if (ed.mode != Mode.Oto) ModelResultsBar(ed) else if (app.settings.layout.otoHeader) OtoHeader(ed)
     // a recording dropped on the picture opens (its folder too, when it is from elsewhere)
-    Box(Modifier.weight(1f).fillMaxWidth().fileDrop({ dropHover = it }) { app.openDropped(it) }) {
+    Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { EditorProbe.timeline = it }.fileDrop({ dropHover = it }) { app.openDropped(it) }) {
         when {
             ed.loadError != null -> EmptyNote(ed.loadError ?: "")
             ed.item == null -> EmptyNote(if (ed.items.isEmpty()) S.noFiles() else "")
@@ -257,49 +275,8 @@ private fun EditorBody(app: AppState, ed: EditorState) {
 
 @Composable
 private fun TopBar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetails: Boolean, toggleOverlay: () -> Unit) {
-    val c = T.c
-    val s = app.settings
-    val item = ed.item
-    // left: files and the title; middle: tools, scrolling when they do not fit; right: always visible
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = if (Platform.isMobile) 44.dp else 46.dp).background(c.panel).padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // folds the left side away; only there when some panel lives on the left
-        if (s.layout.panelsOn("left").isNotEmpty()) IconBtn(Icons.panelLeft, Commands.leftSide.title(), active = s.layout.sideVisible("left")) { Commands.leftSide.run(ed, app) }
-        Spacer(Modifier.width(6.dp))
-        Column(Modifier.widthIn(min = 60.dp, max = 260.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    item?.let { Paths.name(it.audioPath) } ?: Paths.name(ed.workspace.root),
-                    color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                )
-                if (ed.dirty) Text(" •", color = c.accent, fontSize = 14.sp)
-            }
-            // folder name and what is labelled there; a click opens the folder settings
-            Text(
-                Paths.name(ed.workspace.root) + "  ·  " + kindTitle(ed.mode),
-                color = c.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable { app.showWorkspace = true },
-            )
-        }
-        Spacer(Modifier.width(6.dp))
-        ScrollRow(Modifier.weight(1f).padding(vertical = 1.dp), horizontalArrangement = Arrangement.End) {
-            ToolbarGroupsRow(app, ed)
-        }
-        Sep()
-        if (wc == WidthClass.Expanded) {
-            EnvironmentButton(app)
-            Spacer(Modifier.width(4.dp))
-        }
-        IconBtn(Icons.settings, S.settings(), Commands.settings.keyLabel) { app.showSettings = true }
-        if (!s.menuBar || Platform.isMobile) MenuButton(app, ed)
-        if (wc == WidthClass.Medium) {
-            IconBtn(Icons.panelRight, S.toggleInspector(), active = overlayDetails) { toggleOverlay() }
-        } else {
-            if (s.layout.panelsOn("right").isNotEmpty()) IconBtn(Icons.panelRight, Commands.rightSide.title(), active = s.layout.sideVisible("right")) { Commands.rightSide.run(ed, app) }
-        }
-    }
+    // one continuous bar in three zones (Toolbar.kt)
+    TopToolbar(app, ed, wc, overlayDetails, toggleOverlay)
 }
 
 @Composable
@@ -393,29 +370,55 @@ private fun CompactMenu(app: AppState, ed: EditorState, onDetails: () -> Unit) {
 @Composable
 private fun CompactToolbar(app: AppState, ed: EditorState, onDetails: () -> Unit) {
     val c = T.c
+    val scroll = rememberScrollState()
+    androidx.compose.runtime.SideEffect { EditorProbe.toolbar = scroll }
     Row(
         Modifier.fillMaxWidth().background(c.panel).windowInsetsPadding(mlabeler.app.ui.screenInsets())
-            .horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp),
+            .horizontalScroll(scroll).padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         val big = 48.dp
+        val bound = ed.selection is mlabeler.app.state.Selection.Bound
+        // seven buttons for the thumb (UX spec E1); the rest of what this bar had is under "More"
         IconBtn(if (ed.playing) Icons.stop else Icons.play, if (ed.playing) S.stop() else S.play(), size = big) { ed.togglePlay() }
-        IconBtn(Icons.left, S.prevInterval(), size = big) { ed.stepInterval(-1) }
-        IconBtn(Icons.right, S.nextInterval(), size = big) { ed.stepInterval(1) }
-        IconBtn(Icons.nudgeLeft, S.nudgeLeft(), size = big, enabled = ed.selection is mlabeler.app.state.Selection.Bound) { ed.nudge(-1) }
-        IconBtn(Icons.nudgeRight, S.nudgeRight(), size = big, enabled = ed.selection is mlabeler.app.state.Selection.Bound) { ed.nudge(1) }
+        IconBtn(Icons.nudgeLeft, S.nudgeLeft(), size = big, enabled = bound) { ed.nudge(-1) }
+        IconBtn(Icons.nudgeRight, S.nudgeRight(), size = big, enabled = bound) { ed.nudge(1) }
         if (ed.mode == Mode.Oto) {
             IconBtn(Icons.up, Commands.prevEntry.title(), size = big) { ed.oto.step(-1) }
             IconBtn(Icons.down, Commands.nextEntry.title(), size = big) { ed.oto.step(1) }
             IconBtn(Icons.plus, Commands.otoAdd.title(), size = big) { ed.oto.add() }
         } else {
             IconBtn(Icons.split, S.split(), size = big) { ed.splitAt() }
-            IconBtn(Icons.merge, S.merge(), size = big) { ed.mergeSelected() }
+            IconBtn(Icons.trash, Commands.delete.title(), size = big, enabled = Commands.delete.enabled(ed)) { Commands.delete.run(ed, app) }
+            IconBtn(Icons.edit, S.rename(), size = big, enabled = ed.selectedInterval() != null) { onDetails() }
         }
-        IconBtn(Icons.edit, S.rename(), size = big, enabled = ed.selectedInterval() != null) { onDetails() }
-        IconBtn(Icons.ripple, S.ripple(), size = big, active = app.settings.edit.ripple) { Commands.ripple.run(ed, app) }
         IconBtn(Icons.check, S.toggleDone(), size = big, active = ed.item?.let { ed.marks(it).done } == true) { Commands.done.run(ed, app) }
+        CompactMore(app, ed, big, onDetails)
+    }
+}
+
+/** The bottom bar's "More": the other actions it used to show, built only while open. */
+@Composable
+private fun CompactMore(app: AppState, ed: EditorState, size: Dp, onDetails: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    if (open) MenuCatcher({ open = false })
+    Box {
+        IconBtn(Icons.more, S.more(), size = size) { open = true }
+        MenuPopup(open) {
+            val s = app.settings
+            MenuItems(buildList {
+                add(MItem(S.prevInterval()) { ed.stepInterval(-1) })
+                add(MItem(S.nextInterval()) { ed.stepInterval(1) })
+                add(MSep)
+                if (ed.mode == Mode.Oto) {
+                    add(MItem(Commands.otoDelete.title(), enabled = ed.oto.current() != null) { Commands.otoDelete.run(ed, app) })
+                    add(MItem(S.rename(), enabled = ed.selectedInterval() != null) { onDetails() })
+                } else add(MItem(S.merge()) { ed.mergeSelected() })
+                add(MItem(S.ripple(), checked = s.edit.ripple) { Commands.ripple.run(ed, app) })
+                if (ed.mode != Mode.Oto) add(MItem(S.linked(), checked = s.edit.linked) { Commands.linked.run(ed, app) })
+            }) { open = false }
+        }
     }
 }
 

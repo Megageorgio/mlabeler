@@ -28,6 +28,14 @@ object Environments {
     private class BuiltIn(val id: String, val title: L, val description: L, val make: () -> Environment)
 
     private val builtIn = listOf(
+        // the default on computers (UX spec C5): the toolbar of the defaults; the details panel closed, as in "basic"
+        BuiltIn(
+            "quiet", L("Quiet", "Тихая"),
+            L("Small icon buttons for the main edits, their names and keys in tooltips; the most room for the recording.",
+                "Маленькие значки основных правок, названия и клавиши — во всплывающих подсказках; больше всего места записи."),
+        ) {
+            Environment("quiet", LayoutSettings(showInspector = false), ToolbarSettings(ToolbarGroups.main, labels = false, big = false))
+        },
         BuiltIn(
             "basic", L("Basic", "Базовая"),
             L("Large labelled buttons for the main actions.", "Крупные подписанные кнопки для основных действий."),
@@ -40,8 +48,8 @@ object Environments {
         ) {
             Environment(
                 "labeling", LayoutSettings(showInspector = true),
-                ToolbarSettings(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.MODES,
-                    ToolbarGroups.AUTO, ToolbarGroups.QUICK, ToolbarGroups.MARKS, ToolbarGroups.ZOOM), labels = true, big = false),
+                ToolbarSettings(ToolbarGroups.withSplitParts(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.MODES,
+                    ToolbarGroups.AUTO, ToolbarGroups.QUICK, ToolbarGroups.MARKS, ToolbarGroups.ZOOM)), labels = true, big = false),
             )
         },
         BuiltIn(
@@ -50,8 +58,8 @@ object Environments {
         ) {
             Environment(
                 "singing", LayoutSettings(showInspector = true, showPitch = true, pitchOverSpectrogram = false, showPower = true, waveShare = 0.3f),
-                ToolbarSettings(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.MODES,
-                    ToolbarGroups.AUTO, ToolbarGroups.QUICK, ToolbarGroups.MARKS, ToolbarGroups.ZOOM), labels = true, big = false),
+                ToolbarSettings(ToolbarGroups.withSplitParts(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.MODES,
+                    ToolbarGroups.AUTO, ToolbarGroups.QUICK, ToolbarGroups.MARKS, ToolbarGroups.ZOOM)), labels = true, big = false),
             )
         },
         BuiltIn(
@@ -60,8 +68,8 @@ object Environments {
         ) {
             Environment(
                 "oto", LayoutSettings(showInspector = true, entriesSeparate = true, entriesSide = "left", showPitch = false, waveShare = 0.45f),
-                ToolbarSettings(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.MODES, ToolbarGroups.AUTO, ToolbarGroups.QUICK,
-                    ToolbarGroups.ZOOM), labels = true, big = false),
+                ToolbarSettings(ToolbarGroups.withSplitParts(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.MODES, ToolbarGroups.AUTO, ToolbarGroups.QUICK,
+                    ToolbarGroups.ZOOM)), labels = true, big = false),
             )
         },
         BuiltIn(
@@ -89,9 +97,11 @@ object Environments {
                     overlayDim = 0.34f, overlayWaveFill = true, overlayWaveFillAlpha = 1f,
                 ),
                 ToolbarSettings(
-                    listOf(ToolbarGroups.HISTORY, ToolbarGroups.AUTO, ToolbarGroups.QUICK, ToolbarGroups.MARKS, ToolbarGroups.VIEW, ToolbarGroups.EXTRAS, ToolbarGroups.FILES),
-                    order = listOf(ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.HISTORY, ToolbarGroups.MODES, ToolbarGroups.AUTO, ToolbarGroups.QUICK,
-                        ToolbarGroups.MARKS, ToolbarGroups.VIEW, ToolbarGroups.EXTRAS, ToolbarGroups.FILES, ToolbarGroups.ZOOM),
+                    ToolbarGroups.withSplitParts(listOf(ToolbarGroups.HISTORY, ToolbarGroups.AUTO, ToolbarGroups.QUICK, ToolbarGroups.MARKS, ToolbarGroups.VIEW, ToolbarGroups.EXTRAS, ToolbarGroups.FILES)),
+                    // as before C5: labelled big buttons (no longer the defaults on computers)
+                    labels = true, big = true,
+                    order = ToolbarGroups.withSplitParts(listOf(ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.HISTORY, ToolbarGroups.MODES, ToolbarGroups.AUTO, ToolbarGroups.QUICK,
+                        ToolbarGroups.MARKS, ToolbarGroups.VIEW, ToolbarGroups.EXTRAS, ToolbarGroups.FILES, ToolbarGroups.ZOOM)),
                     scaleButton = false,
                 ),
                 statusBar = false,

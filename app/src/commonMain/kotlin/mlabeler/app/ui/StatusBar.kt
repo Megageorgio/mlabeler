@@ -14,7 +14,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import mlabeler.app.i18n.L
@@ -37,7 +39,7 @@ object StatusItems {
         "session" to L("Active labelling since the program started", "Активная разметка с запуска программы"),
         "worktime" to L("Time spent labelling: the folder and this file", "Время разметки: папка и этот файл"),
         "phoneme" to L("Selected phoneme and its length", "Выбранная фонема и её длина"),
-        "cursor" to L("Time under the mouse", "Время под мышью"),
+        "cursor" to L("Time under the mouse (while playing, the playhead)", "Время под мышью (при воспроизведении — позиция звука)"),
         "range" to L("Selected part", "Выделенный фрагмент"),
         "work" to L("Work in progress (analysis, toolkit)", "Текущая работа (анализ, тулкит)"),
         "problems" to L("Number of warnings", "Число предупреждений"),
@@ -75,10 +77,7 @@ private fun StatusItem(app: AppState, ed: EditorState, id: String, st: StatusSet
     Recompositions.hit("StatusBar.items")
     val c = T.c
     when (id) {
-        "cursor" -> {
-            val cur = ed.playhead ?: ed.cursor
-            StatusText(cur?.let { formatTime(it) } ?: "–", Modifier.width(80.dp))
-        }
+        "cursor" -> CursorTime(ed)
         "range" -> ed.range?.let { (a, b) -> StatusText("${formatTime(a)} – ${formatTime(b)}  (${formatMs(b - a)})") }
         "entry" -> if (ed.mode == Mode.Labels) {
             // the committed labels: a drag doesn't change how many phonemes there are (UX spec A3)
@@ -145,6 +144,21 @@ private fun StatusItem(app: AppState, ed: EditorState, id: String, st: StatusSet
 @Composable
 private fun StatusText(text: String, modifier: Modifier = Modifier, color: Color = T.c.muted) {
     Text(text, color = color, fontSize = 12.sp, maxLines = 1, modifier = modifier)
+}
+
+/**
+ * The time under the mouse, or the playhead while playing. Both change on every move and frame: read only while
+ * drawing, so the status bar is not composed again for them (UX spec A3).
+ */
+@Composable
+private fun CursorTime(ed: EditorState) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val style = androidx.compose.ui.text.TextStyle(color = T.c.muted, fontSize = 12.sp)
+    androidx.compose.foundation.layout.Box(Modifier.width(80.dp).height(16.dp).drawBehind {
+        val text = (ed.playhead ?: ed.cursor)?.let { formatTime(it) } ?: "–"
+        val layout = measurer.measure(text, style, maxLines = 1, softWrap = false)
+        drawText(layout, topLeft = androidx.compose.ui.geometry.Offset(0f, (size.height - layout.size.height) / 2f))
+    })
 }
 
 private val leftT = L("Left", "Слева")
