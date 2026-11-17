@@ -300,14 +300,14 @@ private fun LeftZone(app: AppState, ed: EditorState, groups: List<BarGroup>) {
                 toggle = true, on = s.layout.sideVisible("left")) { Commands.leftSide.run(ed, app) }, labels = false, big = false)
             Spacer(Modifier.width(4.dp))
         }
-        files.firstOrNull()?.let { BarIcon(it, big = false) }
+        files.firstOrNull()?.let { Box(Modifier.barProbe(it.id)) { BarIcon(it, big = false) } }
         val name = item?.let { mlabeler.core.io.Paths.name(it.audioPath) } ?: mlabeler.core.io.Paths.name(ed.workspace.root)
         val folder = mlabeler.core.io.Paths.name(ed.workspace.root)
         val n = ed.index + 1
         val total = ed.items.size
         Tip(fileTipT.format(name, folder, kindTitle(ed.mode), if (n > 0) n else "–", total)) {
             Row(
-                Modifier.widthIn(max = 280.dp).clip(RoundedCornerShape(c.radius)).clickable { app.showWorkspace = true }.padding(horizontal = 6.dp, vertical = 6.dp),
+                Modifier.barProbe("file").widthIn(max = 280.dp).clip(RoundedCornerShape(c.radius)).clickable { app.showWorkspace = true }.padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(name, color = c.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -319,7 +319,7 @@ private fun LeftZone(app: AppState, ed: EditorState, groups: List<BarGroup>) {
                     style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
             }
         }
-        files.getOrNull(1)?.let { BarIcon(it, big = false) }
+        files.getOrNull(1)?.let { Box(Modifier.barProbe(it.id)) { BarIcon(it, big = false) } }
     }
 }
 
@@ -329,7 +329,7 @@ private fun CentreZone(app: AppState, ed: EditorState, groups: List<BarGroup>, l
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (g in groups) for (act in g.actions) BarBtn(act, labels, big)
         if (groups.isNotEmpty()) Spacer(Modifier.width(6.dp))
-        TimeReadout(ed)
+        Box(Modifier.barProbe("time")) { TimeReadout(ed) }
     }
 }
 
@@ -359,7 +359,7 @@ private fun RightZone(
         }
         BarDivider()
         BarBtn(BarAction("settings", Icons.settings, ToolLabels.more, S.settings(), Commands.settings.keyLabel) { app.showSettings = true }, labels = false, big = false)
-        if (!s.menuBar || Platform.isMobile) MenuButton(app, ed)
+        if (!s.menuBar || Platform.isMobile) Box(Modifier.barProbe("menu")) { MenuButton(app, ed) }
         if (wc == WidthClass.Medium) {
             BarBtn(BarAction("details", Icons.panelRight, ToolLabels.more, S.toggleInspector(), toggle = true, on = overlayDetails) { toggleOverlay() }, labels = false, big = false)
         } else if (s.layout.panelsOn("right").isNotEmpty()) {
@@ -390,13 +390,26 @@ private fun GroupsRow(app: AppState, ed: EditorState, groups: List<BarGroup>, la
                 }
             }.first().measure(loose)
         }
-        val moreW = (if (labels && big) 52.dp else if (big) 40.dp else 32.dp).roundToPx() + 12.dp.roundToPx()
+        // the menu's real width (its line and a button of the bar's style, the same whatever went into it), measured
+        // before deciding what gives way: a guess narrower than the button let "⋯ More" spill over the size dropdown
+        val moreW = subcompose("more-width") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BarDivider()
+                BarBtn(BarAction("more-width", Icons.more, ToolLabels.more, S.more()) {}, labels, big)
+            }
+        }.first().measure(loose).width
         val hidden = mutableSetOf<String>()
         fun width() = parts.withIndex().filter { groups[it.index].id !in hidden }.sumOf { it.value.width } + (if (hidden.isEmpty()) 0 else moreW)
         val order = collapseOrder.filter { id -> groups.any { it.id == id } } + groups.map { it.id }.filter { it !in collapseOrder }
         for (id in order) { if (width() <= cs.maxWidth) break; hidden.add(id) }
+        // not even the menu fits: nothing is drawn rather than drawn over the next control (☰ keeps every command)
+        val noRoom = width() > cs.maxWidth
         EditorProbe.collapsed = hidden.size
-        val more = if (hidden.isEmpty()) null else subcompose("more") {
+        if (EditorProbe.recordBar) {
+            for (g in groups) if (g.id in hidden) for (a in g.actions) EditorProbe.bar.remove(a.id)
+            if (hidden.isEmpty() || noRoom) EditorProbe.bar.remove("more")
+        }
+        val more = if (hidden.isEmpty() || noRoom) null else subcompose("more") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BarDivider()
                 OverflowMenu(groups.filter { it.id in hidden }, labels, big)
@@ -476,10 +489,15 @@ private fun BarLayout(
 /** One toolbar button: an icon, or an icon with its name under it (the labelled style). */
 @Composable
 internal fun BarBtn(a: BarAction, labels: Boolean, big: Boolean) {
-    a.custom?.let { return it(labels, big) }
-    if (a.primary && !labels) return PlayButton(a, big)
-    if (!labels) return IconBarBtn(a, big)
-    LabelledBtn(a, big)
+    Box(Modifier.barProbe(a.id)) {
+        val custom = a.custom
+        when {
+            custom != null -> custom(labels, big)
+            a.primary && !labels -> PlayButton(a, big)
+            !labels -> IconBarBtn(a, big)
+            else -> LabelledBtn(a, big)
+        }
+    }
 }
 
 /** An icon alone. */
@@ -500,7 +518,7 @@ private val scaleHint = L("Interface size", "Размер интерфейса")
 @Composable
 fun ScaleTool(app: AppState, scale: Float, labels: Boolean, big: Boolean) {
     var open by remember { mutableStateOf(false) }
-    Box {
+    Box(Modifier.barProbe("scale")) {
         BarDropdown("${kotlin.math.round(scale * 100).toInt()}%", ToolLabels.size(), scaleHint(), labels, big) { open = true }
         MenuPopup(open, onDismiss = { open = false }, focusable = true) {
             for (p in listOf(50, 60, 70, 80, 90, 100, 115, 130, 150, 175)) {

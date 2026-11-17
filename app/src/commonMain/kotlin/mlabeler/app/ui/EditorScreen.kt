@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -87,6 +88,18 @@ internal object EditorProbe {
     var toolbar: androidx.compose.foundation.ScrollState? = null
     /** Toolbar groups that gave way into the overflow menu at the last layout. */
     var collapsed: Int = 0
+    /** While on (tests only), [bar] keeps where each control of the top bar is, in window pixels. */
+    var recordBar: Boolean = false
+    /** Bounds of the top bar's controls by id: the ones placed now (a group that gave way is taken out). */
+    val bar = mutableMapOf<String, androidx.compose.ui.geometry.Rect>()
+}
+
+/** Puts this control of the top bar into [EditorProbe.bar] while the probe records (and out when it goes); nothing otherwise. */
+internal fun Modifier.barProbe(id: String): Modifier = if (!EditorProbe.recordBar) this else composed {
+    androidx.compose.runtime.DisposableEffect(id) { onDispose { EditorProbe.bar.remove(id) } }
+    onGloballyPositioned {
+        EditorProbe.bar[id] = androidx.compose.ui.geometry.Rect(it.positionInRoot(), androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
+    }
 }
 
 fun widthClass(width: Dp) = when {

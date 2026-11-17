@@ -75,7 +75,7 @@ class ToolbarShotsTest {
         state("playhead").value = at
     }
 
-    internal suspend fun shoot(root: File, out: File, name: String, width: Int, height: Int, settings: AppSettings, prepare: (EditorState) -> Unit = {}): Unit = coroutineScope {
+    internal suspend fun shoot(root: File, out: File, name: String, width: Int, height: Int, settings: AppSettings, inspect: () -> Unit = {}, prepare: (EditorState) -> Unit = {}): Unit = coroutineScope {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         try {
             File(Platform.dataDir(), "settings.json").delete()
@@ -94,6 +94,8 @@ class ToolbarShotsTest {
                 fun frame() = scene.render(t).also { t += 50_000_000L }
                 repeat(30) { frame(); delay(30) }
                 val image = frame()
+                // the last frame is still on: what it placed can be looked at before the scene goes
+                inspect()
                 val png = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
                 File(out, "$name.png").writeBytes(png)
                 // the bar alone, under the window title, for comparing
