@@ -14,7 +14,9 @@ class HelpGuideTest {
         // the keys of the commands, not names of keys written by hand
         assertTrue(lines.any { "Space" in it }, lines.toString())
 
-        val changed = HelpGuide.lines(MouseSettings(tierClick = MouseActions.SELECT, audioRight = MouseActions.SPLIT, wheel = "phonemes"), touch = false)
+        // each one away from its default (since UX B1 a click on a label selects, so here it renames)
+        val changed = HelpGuide.lines(MouseSettings(tierClick = MouseActions.RENAME, audioRight = MouseActions.SPLIT, wheel = "phonemes"), touch = false)
+        assertNotEquals(MouseSettings().tierClick, MouseActions.RENAME)
         assertEquals(5, changed.size)
         assertNotEquals(lines[0], changed[0])
         assertNotEquals(lines[1], changed[1])
