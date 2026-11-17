@@ -253,6 +253,7 @@ internal val collapseOrder = listOf(
 
 /** Height of the one toolbar row: the labelled style needs two lines inside a button, icons alone do not. */
 internal fun barHeight(big: Boolean, labels: Boolean): Dp = when {
+    labels -> labelledHeight(big) + 4.dp
     Platform.isMobile -> 44.dp
     big -> 46.dp
     else -> 40.dp
@@ -490,58 +491,7 @@ private fun IconBarBtn(a: BarAction, big: Boolean) {
 /** An icon with its name under it (the labelled style). */
 @Composable
 private fun LabelledBtn(a: BarAction, big: Boolean) {
-    ToolBtn(a.icon, a.label(), a.title, a.keys, a.enabled, a.on, true, big, a.onClick)
-}
-
-/** One toolbar button: icon, optionally with its name under it (big) or beside it. */
-@Composable
-fun ToolBtn(
-    icon: ImageVector,
-    label: String,
-    hint: String,
-    keys: String = "",
-    enabled: Boolean = true,
-    active: Boolean = false,
-    showLabel: Boolean,
-    big: Boolean,
-    onClick: () -> Unit,
-) {
-    if (!showLabel) return IconBtn(icon, hint, keys, enabled, active, size = if (big) 40.dp else targetSize, onClick = onClick)
-    val c = T.c
-    val source = remember { MutableInteractionSource() }
-    val hovered by source.collectIsHoveredAsState()
-    val shape = RoundedCornerShape(c.radius)
-    val fg = when {
-        !enabled -> c.muted.copy(alpha = 0.45f)
-        active && c.square -> c.onAccent
-        active -> c.accent
-        else -> c.text
-    }
-    val bg = when {
-        active -> c.accent.copy(alpha = if (c.square) 1f else 0.2f)
-        hovered && enabled -> c.text.copy(alpha = 0.08f)
-        else -> Color.Transparent
-    }
-    Tip(if (keys.isEmpty()) hint else "$hint  ·  $keys") {
-        val m = Modifier.clip(shape).background(bg).hoverable(source)
-            .clickable(enabled = enabled, interactionSource = source, indication = null, onClick = onClick)
-        if (big) {
-            Column(
-                m.widthIn(min = 52.dp).height(if (Platform.isMobile) 52.dp else 48.dp).padding(horizontal = 6.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(icon, contentDescription = hint, modifier = Modifier.size(20.dp), tint = fg)
-                Text(label, color = fg, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 2.dp))
-            }
-        } else {
-            Row(m.height(targetSize).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = hint, modifier = Modifier.size(17.dp), tint = fg)
-                Text(label, color = fg, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 5.dp))
-            }
-        }
-    }
+    BarLabelled(a, big)
 }
 
 private val scaleHint = L("Interface size", "Размер интерфейса")
@@ -549,31 +499,15 @@ private val scaleHint = L("Interface size", "Размер интерфейса")
 /** The interface scale in percent; a tap opens the list of sizes. */
 @Composable
 fun ScaleTool(app: AppState, scale: Float, labels: Boolean, big: Boolean) {
-    val c = T.c
     var open by remember { mutableStateOf(false) }
-    val text = "${kotlin.math.round(scale * 100).toInt()}%"
-    Tip(scaleHint()) {
-        Box {
-            Box(
-                Modifier.clip(RoundedCornerShape(c.radius)).clickable { open = true }
-                    .then(if (big && labels) Modifier.height(if (Platform.isMobile) 52.dp else 48.dp).widthIn(min = 52.dp) else Modifier.height(if (big) 40.dp else targetSize))
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (big && labels) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(text, color = c.text, fontSize = 14.sp)
-                        Text(ToolLabels.size(), color = c.text, fontSize = 11.sp, maxLines = 1)
-                    }
-                } else Text(text, color = c.muted, fontSize = 12.sp)
-            }
-            MenuPopup(open, onDismiss = { open = false }, focusable = true) {
-                for (p in listOf(50, 60, 70, 80, 90, 100, 115, 130, 150, 175)) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        { CheckedLabel("$p%", kotlin.math.abs(scale * 100 - p) < 1, fontSize = 14.sp) },
-                        onClick = { open = false; app.update { it.copy(scale = p / 100f) } },
-                    )
-                }
+    Box {
+        BarDropdown("${kotlin.math.round(scale * 100).toInt()}%", ToolLabels.size(), scaleHint(), labels, big) { open = true }
+        MenuPopup(open, onDismiss = { open = false }, focusable = true) {
+            for (p in listOf(50, 60, 70, 80, 90, 100, 115, 130, 150, 175)) {
+                androidx.compose.material3.DropdownMenuItem(
+                    { CheckedLabel("$p%", kotlin.math.abs(scale * 100 - p) < 1, fontSize = 14.sp) },
+                    onClick = { open = false; app.update { it.copy(scale = p / 100f) } },
+                )
             }
         }
     }
@@ -596,37 +530,23 @@ private fun quickLanguageAction(app: AppState) = BarAction("quick-language", Ico
 
 @Composable
 private fun QuickLanguageTool(app: AppState, labels: Boolean, big: Boolean) {
-    val c = T.c
     var open by remember { mutableStateOf(false) }
     val lang = mlabeler.app.state.QuickLabel.language(app.settings)
-    Tip(quickLanguageHint()) {
-        Box {
-            Box(
-                Modifier.clip(RoundedCornerShape(c.radius)).clickable { open = true }
-                    .then(if (big && labels) Modifier.height(if (Platform.isMobile) 52.dp else 48.dp).widthIn(min = 44.dp) else Modifier.height(if (big) 40.dp else targetSize))
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (big && labels) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(lang.uppercase(), color = c.text, fontSize = 14.sp)
-                        Text("▾", color = c.muted, fontSize = 11.sp, maxLines = 1)
-                    }
-                } else Text(lang.uppercase() + " ▾", color = c.muted, fontSize = 12.sp)
-            }
-            MenuPopup(open, onDismiss = { open = false }, focusable = true) {
-                val use = app.settings.quick.usePhonemes
+    val name = mlabeler.app.state.QuickLabel.languages().firstOrNull { it.first == lang }?.second ?: lang
+    Box {
+        BarDropdown(lang.uppercase(), ToolLabels.language(), quickLanguageHint() + "  ·  " + name, labels, big) { open = true }
+        MenuPopup(open, onDismiss = { open = false }, focusable = true) {
+            val use = app.settings.quick.usePhonemes
+            androidx.compose.material3.DropdownMenuItem(
+                { CheckedLabel(quickPhonemesT(), use, fontSize = 14.sp, color = T.c.accent) },
+                onClick = { app.update { it.copy(quick = it.quick.copy(usePhonemes = !use)) } },
+            )
+            Divider()
+            for ((code, title) in mlabeler.app.state.QuickLabel.languages()) {
                 androidx.compose.material3.DropdownMenuItem(
-                    { CheckedLabel(quickPhonemesT(), use, fontSize = 14.sp, color = c.accent) },
-                    onClick = { app.update { it.copy(quick = it.quick.copy(usePhonemes = !use)) } },
+                    { CheckedLabel(title + "  ·  " + code, code == lang, fontSize = 14.sp) },
+                    onClick = { open = false; app.update { it.copy(quick = it.quick.copy(language = code)) } },
                 )
-                Divider()
-                for ((code, name) in mlabeler.app.state.QuickLabel.languages()) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        { CheckedLabel(name + "  ·  " + code, code == lang, fontSize = 14.sp) },
-                        onClick = { open = false; app.update { it.copy(quick = it.quick.copy(language = code)) } },
-                    )
-                }
             }
         }
     }
@@ -642,23 +562,6 @@ private fun speedAction(ed: EditorState, speed: Float): BarAction? {
 
 @Composable
 private fun SpeedTool(ed: EditorState, speed: Float, labels: Boolean, big: Boolean) {
-    val c = T.c
     val text = if (speed >= 1f) "1×" else "$speed×".removePrefix("0")
-    Tip(Commands.speed.title() + "  ·  " + Commands.speed.keyLabel) {
-        Box(
-            Modifier.clip(RoundedCornerShape(c.radius)).clickable { ed.cycleSpeed() }
-                .then(if (big && labels) Modifier.height(if (Platform.isMobile) 52.dp else 48.dp).widthIn(min = 52.dp) else Modifier.height(if (big) 40.dp else targetSize))
-                .padding(horizontal = 6.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (big && labels) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text, color = if (speed < 1f) c.accent else c.text, fontSize = 15.sp)
-                    Text(ToolLabels.speed(), color = c.text, fontSize = 11.sp, maxLines = 1)
-                }
-            } else {
-                Text(text, color = if (speed < 1f) c.accent else c.muted, fontSize = 12.sp)
-            }
-        }
-    }
+    BarDropdown(text, ToolLabels.speed(), Commands.speed.title() + "  ·  " + Commands.speed.keyLabel, labels, big, accent = speed < 1f) { ed.cycleSpeed() }
 }
