@@ -281,18 +281,6 @@ object Commands {
     val quickLabel = Command("quick-label", L("Quick labelling of the selected part", "Быстрая разметка выделенного"), listOf(ch('L', ctrl = true, shift = true))) { e, a ->
         e.finishEditing(); e.quickLabel(mlabeler.app.state.QuickLabel.language(a.settings))
     }.only(Mode.Labels)
-    val toolCursor = Command("tool-cursor", L("Cursor tool: click selects, drag moves", "Курсор: щелчок выбирает, перетаскивание двигает"), listOf(Chord(Key.One)), { it.app.settings.edit.tools }) { _, a ->
-        a.update { it.copy(edit = it.edit.copy(tool = "cursor")) }
-    }.only(Mode.Labels)
-    val toolCut = Command("tool-cut", L("Cut tool: click adds a boundary", "Ножницы: щелчок ставит границу"), listOf(Chord(Key.Two)), { it.app.settings.edit.tools }) { _, a ->
-        a.update { it.copy(edit = it.edit.copy(tool = if (it.edit.tool == "cut") "cursor" else "cut")) }
-    }.only(Mode.Labels)
-    val toolPan = Command("tool-pan", L("Hand tool: dragging scrolls", "Рука: перетаскивание прокручивает"), listOf(Chord(Key.Three)), { it.app.settings.edit.tools }) { _, a ->
-        a.update { it.copy(edit = it.edit.copy(tool = "pan")) }
-    }.only(Mode.Labels)
-    val toolPlay = Command("tool-play", L("Play tool: a click plays the phoneme", "Проигрывание: щелчок воспроизводит фонему"), listOf(Chord(Key.Four)), { it.app.settings.edit.tools }) { _, a ->
-        a.update { it.copy(edit = it.edit.copy(tool = "play")) }
-    }.only(Mode.Labels)
     val labelsBigger = Command("labels-bigger", L("Bigger label text", "Крупнее текст меток"), listOf(Chord(Key.Equals, ctrl = true, shift = true))) { _, a ->
         a.update { it.copy(layout = it.layout.copy(labelFontSize = (it.layout.labelFontSize + 2f).coerceAtMost(48f))) }
     }

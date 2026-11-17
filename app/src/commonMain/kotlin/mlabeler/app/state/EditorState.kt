@@ -2032,10 +2032,12 @@ class EditorState(
 
     fun dragTo(ref: BoundRef, time: Double, invertRipple: Boolean, invertLinked: Boolean) {
         val base = dragBase ?: return
+        if (backToStart(base, ref, time)) return
         dragDoc = Edits.moveBound(base, ref, snapToZero(time).coerceIn(0.0, duration), duration, moveOptions(invertRipple, invertLinked))
     }
 
     fun endDrag(bound: BoundRef? = null) {
+        endPreview()
         val d = dragDoc
         dragBase = null
         if (d != null) commit(d) else dragDoc = null
@@ -2045,6 +2047,7 @@ class EditorState(
 
     /** A boundary was pressed but not moved. */
     fun cancelDrag(bound: BoundRef? = null) {
+        endPreview()
         dragBase = null
         dragDoc = null
         if (bound != null && settings.edit.selectAfterDrag) boundOwnerInterval(bound)?.let { selectInterval(it, reveal = false) }
@@ -2054,6 +2057,17 @@ class EditorState(
         val ref = (selection as? Selection.Bound)?.ref ?: return
         val d = committed ?: return
         commit(Edits.moveBound(d, ref, time, duration, moveOptions()))
+    }
+
+    /**
+     * A drag back to where the boundary started (UX spec B2): the labels as they were, without a zero-crossing snap,
+     * so letting go there adds no undo step.
+     */
+    private fun backToStart(base: LabelDoc, ref: BoundRef, time: Double): Boolean {
+        val from = (base.tiers.getOrNull(ref.tier) as? IntervalTier)?.bounds?.getOrNull(ref.bound) ?: return false
+        if (kotlin.math.abs(time - from) > 1e-9) return false
+        dragDoc = null
+        return true
     }
 
     /** Tier the selected part works on, and the inner boundaries inside the part. */
@@ -2682,6 +2696,29 @@ class EditorState(
         }
     }
 
+    /**
+     * Plays between the nearest boundaries around [time]: of every label lane (so a word boundary counts as well as
+     * a phoneme one), or in oto mode between the nearest markers of the entry; outside them, the whole entry.
+     */
+    fun playSpanAt(time: Double) {
+        if (mode == Mode.Oto) {
+            val e = oto.current() ?: return
+            val a = oto.absolute(e)
+            val marks = listOf(a.left, a.overlap, a.preutterance, a.consonant, a.right).map { it / 1000 }
+            val lo = marks.filter { it <= time }.maxOrNull()
+            val hi = marks.filter { it > time }.minOrNull()
+            return if (lo == null || hi == null) playOtoEntry() else play(lo, hi, loop = false)
+        }
+        val tiers = doc?.tiers?.filterIsInstance<IntervalTier>().orEmpty()
+        var lo = 0.0
+        var hi = duration
+        for (t in tiers) for (b in t.bounds) {
+            if (b <= time && b > lo) lo = b
+            if (b > time && b < hi) hi = b
+        }
+        if (hi > lo) play(lo, hi, loop = false)
+    }
+
     fun playFromCursor() {
         if (playing) stop()
         play(cursor ?: playhead ?: viewStart, duration)
@@ -2700,13 +2737,18 @@ class EditorState(
         play(from, lp.second, loop, keepRange = lp.first)
     }
 
+    /** Tests: told every part asked to play (seconds). */
+    internal var onPlay: ((Double, Double) -> Unit)? = null
+
     fun play(
         from: Double, to: Double, loop: Boolean = settings.edit.loop, speed: Double = settings.edit.speed.toDouble(),
         keepRange: Double? = null,
     ) {
         val a = audio ?: return
+        onPlay?.invoke(from, to)
         finishEditing()
         stop()
+        previewing = false
         lastPlay = Triple(keepRange ?: from, to, loop)
         lastPlayFollowsSettings = speed == settings.edit.speed.toDouble()
         val sr = a.sampleRate
@@ -2809,15 +2851,52 @@ class EditorState(
         app.update { it.copy(edit = it.edit.copy(speed = next)) }
     }
 
-    private var lastPreview = 0L
+    private val previewMark = kotlin.time.TimeSource.Monotonic.markNow()
+    /** Tests: the clock of the drag preview (ms), and what it plays (seconds) and when it stops. */
+    internal var previewClock: () -> Long = { previewMark.elapsedNow().inWholeMilliseconds }
+    internal var onPreview: ((Double, Double) -> Unit)? = null
+    internal var onPreviewStop: (() -> Unit)? = null
+    private var lastPreview = Long.MIN_VALUE / 2
+    private var previewTime = Double.NaN
+    /** A piece played by [previewAt] may still sound (nothing else was played since). */
+    internal var previewing = false
+        private set
 
-    /** Short sound around [time] while dragging, at most every 80 ms. */
+    /**
+     * While a boundary or marker is dragged (Settings: play while dragging): a short piece around [time] whenever
+     * it has moved 2 ms or more, at most every 40 ms (UX spec B5). The line kept open by [AudioOut] replaces the
+     * previous piece with a short fade, so pieces in a row neither click nor wait for a device; no playhead follows
+     * them, so the drag still redraws only the timeline.
+     */
     fun previewAt(time: Double) {
         if (!settings.edit.playOnDrag) return
-        val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
-        if (now - lastPreview < 80) return
+        val a = audio ?: return
+        if (!previewTime.isNaN() && kotlin.math.abs(time - previewTime) < PREVIEW_STEP) return
+        val now = previewClock()
+        if (now - lastPreview < PREVIEW_GAP_MS) return
         lastPreview = now
-        play(time - 0.03, time + 0.03, loop = false, speed = 1.0)
+        previewTime = time
+        if (playing) stop()
+        val sr = a.sampleRate
+        val s = ((time - PREVIEW_HALF) * sr).toInt().coerceIn(0, a.samples.size)
+        val e = ((time + PREVIEW_HALF) * sr).toInt().coerceIn(s, a.samples.size)
+        if (e - s < 16) return
+        onPreview?.invoke(s.toDouble() / sr, e.toDouble() / sr)
+        // a quieter copy of these few ms costs nothing on this thread (unlike a whole part, see [play])
+        val vol = settings.edit.volume.coerceIn(0f, 1f)
+        val ok = if (vol < 0.995f) runCatching { player.play(Audio(sr, FloatArray(e - s) { a.samples[s + it] * vol }), 0, e - s, false) }
+            else runCatching { player.play(a, s, e, false) }
+        if (ok.isSuccess) previewing = true
+    }
+
+    /** The drag is over: a piece still sounding stops, and the next drag is heard from its first move. */
+    fun endPreview() {
+        previewTime = Double.NaN
+        lastPreview = Long.MIN_VALUE / 2
+        if (!previewing) return
+        previewing = false
+        if (!playing) player.stop()
+        onPreviewStop?.invoke()
     }
 
     fun stop() {
@@ -2829,6 +2908,11 @@ class EditorState(
 }
 
 private val reviewNothing = L("Nothing to look at in this file", "В этом файле нечего проверять")
+
+/** The drag preview: half its length (s), the least time between pieces (ms), the least move that is heard (s). */
+private const val PREVIEW_HALF = 0.025
+private const val PREVIEW_GAP_MS = 40L
+private const val PREVIEW_STEP = 0.002
 private val reviewEnd = L("That was the last of {0} places in this file; PgDn opens the next file", "Это было последнее из {0} мест в этом файле; PgDn — следующий файл")
 private val reviewPos = L("Place {0} of {1}", "Место {0} из {1}")
 

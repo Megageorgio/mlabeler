@@ -105,6 +105,26 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
+/** How far from a boundary a press grabs it, dp: with a mouse (Settings → Mouse, 8 by default), with a finger (UX spec B4). */
+internal fun grabMouse(ed: EditorState) = ed.app.settings.edit.grabRadiusDp.coerceIn(2f, 30f)
+internal const val GRAB_TOUCH = 20f
+/** The label text near a boundary is a handle too (unless turned off): a press in the top [LABEL_HANDLE_SHARE] of a
+ *  lane within this many dp of a boundary grabs it. */
+internal const val LABEL_HANDLE = 10f
+internal const val LABEL_HANDLE_SHARE = 0.4f
+
+/** How far (px) a press at height [y] reaches for a boundary: the grab radius, wider on the label text of a lane. */
+internal fun grabReach(ed: EditorState, g: Geom, y: Float, touch: Boolean, density: Float): Float {
+    val grab = (if (touch) GRAB_TOUCH else grabMouse(ed)) * density
+    if (!ed.app.settings.edit.labelHandle) return grab
+    val r = g.region(y, 0f) as? Region.Tier ?: return grab
+    return if (y <= g.tierTop(r.index) + g.tierH * LABEL_HANDLE_SHARE) max(grab, LABEL_HANDLE * density) else grab
+}
+
+/**
+ * The boundary a press at [x] would grab, within [grab] px (see [grabReach]). Over the audio only the active tier's
+ * boundaries are grabbed. The nearest wins; the selected one wins a tie (boundaries at the same place or a pixel apart).
+ */
 internal fun hitBound(ed: EditorState, g: Geom, region: Region?, x: Float, grab: Float): BoundRef? {
     // labels are locked while the sound is edited: a press near a boundary selects sound like anywhere else
     if (ed.soundMode) return null
@@ -115,13 +135,12 @@ internal fun hitBound(ed: EditorState, g: Geom, region: Region?, x: Float, grab:
         else -> return null
     }
     val tier = doc.tiers.getOrNull(k) as? IntervalTier ?: return null
-    val t = ed.viewStart + x / ed.pixelsPerSecond
-    val b = tier.nearestBound(t)
-    val bx = ((tier.bounds[b] - ed.viewStart) * ed.pixelsPerSecond).toFloat()
-    if (abs(bx - x) > grab) return null
-    // prefer the selected boundary when two are close together
+    fun px(b: Int) = ((tier.bounds[b] - ed.viewStart) * ed.pixelsPerSecond).toFloat()
+    val b = tier.nearestBound(ed.viewStart + x / ed.pixelsPerSecond)
+    val d = abs(px(b) - x)
+    if (d > grab) return null
     val sel = (ed.selection as? Selection.Bound)?.ref
-    if (sel != null && sel.tier == k && abs(((tier.bounds[sel.bound] - ed.viewStart) * ed.pixelsPerSecond).toFloat() - x) <= grab) return sel
+    if (sel != null && sel.tier == k && sel.bound != b && sel.bound < tier.bounds.size && abs(abs(px(sel.bound) - x) - d) <= 1f) return sel
     return BoundRef(k, b)
 }
 
@@ -144,17 +163,24 @@ internal fun mouseFor(ed: EditorState, region: Region?, g: Gesture): String {
 /** Interval tier the pointer works on: the lane under it, or the guide tier over the audio. */
 internal fun laneOf(ed: EditorState, region: Region?): Int = if (region is Region.Tier) region.index else ed.guideTier
 
-internal fun isLabelLane(ed: EditorState, region: Region?): Boolean =
-    ed.doc?.tiers?.getOrNull(laneOf(ed, region)) is IntervalTier
-
 internal fun mouseAction(ed: EditorState, region: Region?, time: Double, action: String) {
     val doc = ed.doc ?: return
+    // these two need no phoneme under the pointer, and work on any lane
+    when (action) {
+        MouseActions.CURSOR -> {
+            ed.range = null
+            ed.cursor = time.coerceIn(0.0, ed.duration)
+            if (ed.app.settings.edit.audioClickDeselects && ed.selection !is Selection.Note) ed.selection = Selection.None
+            return
+        }
+        MouseActions.PLAY_SPAN -> return ed.playSpanAt(time)
+    }
     val k = laneOf(ed, region)
     if (k >= doc.tiers.size) {
         // a comparison lane: only listening makes sense there
         val ref = ed.referenceTiers.getOrNull(k - doc.tiers.size)?.second ?: return
         val i = ref.indexAt(time)
-        if (i >= 0 && action != MouseActions.NONE) ed.play(ref.startOf(i), ref.endOf(i), loop = false)
+        if (i >= 0 && action != MouseActions.NONE && action != MouseActions.DESELECT) ed.play(ref.startOf(i), ref.endOf(i), loop = false)
         return
     }
     val tier = doc.tiers.getOrNull(k) as? IntervalTier
@@ -175,6 +201,7 @@ internal fun mouseAction(ed: EditorState, region: Region?, time: Double, action:
         MouseActions.SPLIT -> ed.splitAt(time, k, askName = false, playLeft = ed.app.settings.edit.cutPlay)
         MouseActions.SPLIT_NAME -> ed.splitAt(time, k, askName = true, playLeft = ed.app.settings.edit.cutPlay)
         MouseActions.DELETE -> ref?.let { ed.selectInterval(it, reveal = false); ed.deleteSelected() }
+        else -> Unit
     }
 }
 
