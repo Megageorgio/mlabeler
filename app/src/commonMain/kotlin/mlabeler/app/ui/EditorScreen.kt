@@ -168,6 +168,8 @@ fun EditorScreen(app: AppState, ed: EditorState) {
             }
     ) {
         val wc = widthClass(maxWidth)
+        // the guide of the first open says where the buttons are: at the bottom only in the compact editor
+        androidx.compose.runtime.SideEffect { HelpGuide.compact = wc == WidthClass.Compact }
         when (wc) {
             WidthClass.Compact -> CompactEditor(app, ed)
             else -> WideEditor(app, ed, wc)

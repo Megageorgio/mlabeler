@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
@@ -57,10 +58,17 @@ internal fun PlayButton(a: BarAction, big: Boolean) {
     }
 }
 
+/** The room the time readout asks for: a whole selection, "start – end · length". */
+internal val TimeReadoutWidth = 196.dp
+
+/** What the readout keeps on a narrow bar, where the editing tools need its room: one time ("0:01.234"). */
+internal val TimeReadoutMin = 60.dp
+
 /**
  * Where the cursor is (the playhead while playing), or for a selection "start – end · length". The times change on
  * every mouse move and frame: they are read only while drawing, so neither the bar nor this box is composed again
- * for them (UX spec A3).
+ * for them (UX spec A3). The box is as wide as the bar gives it (up to [TimeReadoutWidth]); a selection that does
+ * not fit there drops its length, then shows the length alone, and is never drawn over the next control.
  */
 @Composable
 internal fun TimeReadout(ed: EditorState) {
@@ -69,14 +77,18 @@ internal fun TimeReadout(ed: EditorState) {
     val measurer = rememberTextMeasurer()
     val style = TextStyle(color = c.text, fontSize = 12.sp, fontFeatureSettings = "tnum")
     val muted = style.copy(color = c.muted)
-    Box(Modifier.width(196.dp).height(20.dp).drawBehind {
+    Box(Modifier.width(TimeReadoutWidth).height(20.dp).clipToBounds().drawBehind {
         val (main, extra) = readout(ed)
         val a = measurer.measure(main, style, maxLines = 1, softWrap = false)
         val y = (size.height - a.size.height) / 2f
-        drawText(a, topLeft = androidx.compose.ui.geometry.Offset(0f, y))
-        if (extra.isNotEmpty()) {
-            val b = measurer.measure(extra, muted, maxLines = 1, softWrap = false)
-            drawText(b, topLeft = androidx.compose.ui.geometry.Offset(a.size.width.toFloat(), y))
+        val b = if (extra.isEmpty()) null else measurer.measure(extra, muted, maxLines = 1, softWrap = false)
+        when {
+            b == null || a.size.width + b.size.width <= size.width -> {
+                drawText(a, topLeft = androidx.compose.ui.geometry.Offset(0f, y))
+                if (b != null) drawText(b, topLeft = androidx.compose.ui.geometry.Offset(a.size.width.toFloat(), y))
+            }
+            a.size.width <= size.width -> drawText(a, topLeft = androidx.compose.ui.geometry.Offset(0f, y))
+            else -> drawText(measurer.measure(extra.trimStart(' ', '·'), style, maxLines = 1, softWrap = false), topLeft = androidx.compose.ui.geometry.Offset(0f, y))
         }
     })
 }

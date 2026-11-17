@@ -47,7 +47,7 @@ class ToolbarShotsTest {
     internal fun quiet(language: String) = Environments.apply(base(language), Environments.byId(AppSettings().environment)!!)
     internal fun labelled(language: String) = Environments.apply(base(language), Environments.byId("basic")!!)
 
-    internal fun writeFolder(root: File) {
+    internal fun writeFolder(root: File, files: List<String> = listOf("song", "song2", "song3")) {
         val sr = 16000
         val seconds = 4.0
         val n = (sr * seconds).toInt()
@@ -59,7 +59,7 @@ class ToolbarShotsTest {
             for (h in 1..6) v += sin(2 * PI * notes[k] * h * t) / h
             (v * 0.25).toFloat()
         }
-        for (name in listOf("song", "song2", "song3")) {
+        for (name in files) {
             root.resolve("$name.wav").writeBytes(Wav.encode16(Audio(sr, samples)))
             val names = listOf("SP", "k", "a", "s", "a", "n", "o", "t", "a", "m", "i", "SP")
             val bounds = List(names.size + 1) { it * seconds / names.size }

@@ -70,9 +70,10 @@ class ToolbarOverflowTest {
         EditorProbe.bar.clear()
         EditorProbe.recordBar = true
         var bar = emptyMap<String, androidx.compose.ui.geometry.Rect>()
+        var hidden = 0
         try {
             // taken while the last frame is still on: closing the scene takes every control out of the probe
-            shots.shoot(root, out, name, width, height, settings, inspect = { bar = EditorProbe.bar.toMap() })
+            shots.shoot(root, out, name, width, height, settings, inspect = { bar = EditorProbe.bar.toMap(); hidden = EditorProbe.collapsed })
         } finally {
             EditorProbe.recordBar = false
             EditorProbe.bar.clear()
@@ -89,12 +90,16 @@ class ToolbarOverflowTest {
             val h = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
             if (w > 0.5f && h > 0.5f) bad += "$name: ${ids[i]} $a overlaps ${ids[j]} $b"
         }
+        // a group that gave way is in the menu, and the menu is on the bar: on the emulator once neither the
+        // editing tools nor "⋯ More" were there, with a quarter of the bar empty (the time readout kept its room)
+        if (hidden > 0 && "more" !in bar) bad += "$name: $hidden groups left the bar and there is no \"more\" menu for them (${bar.keys.sorted()})"
         bad
     }
 
     /**
      * No two controls of the top bar share a place, whatever gives way into the overflow menu: on the emulator the
-     * bar's "⋯ More" once stood on top of the size dropdown. The emulator frame (Mintaka_QA_API26: 1920 x 1080 px at
+     * bar's "⋯ More" once stood on top of the size dropdown. Groups that gave way are always reachable from the bar's
+     * own "⋯ More". The emulator frame (Mintaka_QA_API26: 1920 x 1080 px at
      * 420 dpi, so 731 x 411 dp, and 80% interface size, so the bar is laid out in 914 x 514) goes into
      * build/ux-shots/toolbar with the other pictures.
      */
@@ -111,6 +116,22 @@ class ToolbarOverflowTest {
             val dpW = 1920 * 160 / 420
             val dpH = 1080 * 160 / 420
             for (lang in listOf("en", "ru")) bad += clashes(root, out, "emulator-1920x1080-420dpi-80-$lang", dpW, dpH, touch(lang, 0.8f))
+            // the same emulator at 100%: the bar is 731 dp wide, and the time readout kept its whole room for a
+            // selection while it showed "–", so the editing tools left the bar and "⋯ More" did not fit after them
+            for (lang in listOf("en", "ru")) bad += clashes(root, out, "emulator-1920x1080-420dpi-100-$lang", dpW, dpH, touch(lang, 1f))
+            // a long file name takes up to half the bar: it is cut short so the right zone keeps its menu
+            val long = Files.createTempDirectory("mlabeler-fit-long-").toFile()
+            try {
+                shots.writeFolder(long, listOf("a_very_long_recording_name_of_the_singer_take_02", "b"))
+                for (scale in listOf(1f, 0.8f)) for (w in 700..1300 step 50) bad += clashes(long, throwaway, "long-touch-$scale-$w", w, 600, touch("en", scale))
+                for (w in 700..1300 step 100) {
+                    bad += clashes(long, throwaway, "long-labelled-$w", w, 600, shots.labelled("en"))
+                    bad += clashes(long, throwaway, "long-quiet-$w", w, 600, shots.quiet("en"))
+                    bad += clashes(long, throwaway, "long-quiet-menu-button-$w", w, 600, shots.quiet("en").copy(menuBar = false))
+                }
+            } finally {
+                long.deleteRecursively()
+            }
             // the same bar across widths, where groups give way one by one, and the computer's styles
             // from 700: a narrower window is the compact editor, with no top bar
             for (w in 700..1500 step 25) bad += clashes(root, throwaway, "touch-$w", w, 600, touch("en", 1f))
