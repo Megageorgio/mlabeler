@@ -271,11 +271,13 @@ fun TopToolbar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetails: B
     val big = s.toolbar.big
     Recompositions.hit("Toolbar")
     val groups = barGroups(app, ed)
+    val room = remember { BarRoom() }
     BarLayout(
-        barHeight(big, labels), Modifier.background(c.panel),
+        barHeight(big, labels), Modifier.background(c.panel), room,
         left = { LeftZone(app, ed, groups.filter { it.id in leftGroups }) },
         centre = { CentreZone(app, ed, groups.filter { it.id in centreGroups }, labels, big) },
-        right = { RightZone(app, ed, wc, rightOrder(groups.filter { it.id !in centreGroups && it.id !in leftGroups }, s.toolbar.order.isEmpty()), labels, big, overlayDetails, toggleOverlay) },
+        time = { Box(Modifier.barProbe("time")) { TimeReadout(ed) } },
+        right = { RightZone(app, ed, wc, rightOrder(groups.filter { it.id !in centreGroups && it.id !in leftGroups }, s.toolbar.order.isEmpty()), labels, big, room, overlayDetails, toggleOverlay) },
     )
 }
 
@@ -323,13 +325,14 @@ private fun LeftZone(app: AppState, ed: EditorState, groups: List<BarGroup>) {
     }
 }
 
-/** Playback: the primary Play button, the loop, (while playback is slowed) the speed, and the time readout. */
+/**
+ * Playback: the primary Play button, the loop and (while playback is slowed) the speed. The time readout after
+ * them is laid out by [BarLayout] on its own, so that it can give its room to the editing tools on a narrow bar.
+ */
 @Composable
 private fun CentreZone(app: AppState, ed: EditorState, groups: List<BarGroup>, labels: Boolean, big: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (g in groups) for (act in g.actions) BarBtn(act, labels, big)
-        if (groups.isNotEmpty()) Spacer(Modifier.width(6.dp))
-        Box(Modifier.barProbe("time")) { TimeReadout(ed) }
     }
 }
 
@@ -346,13 +349,14 @@ private fun RightZone(
     groups: List<BarGroup>,
     labels: Boolean,
     big: Boolean,
+    room: BarRoom,
     overlayDetails: Boolean,
     toggleOverlay: () -> Unit,
 ) {
     val c = T.c
     val s = app.settings
     Row(verticalAlignment = Alignment.CenterVertically) {
-        GroupsRow(app, ed, groups, labels, big, Modifier.weight(1f, fill = false))
+        GroupsRow(app, ed, groups, labels, big, room, Modifier.weight(1f, fill = false))
         if (s.toolbar.scaleButton ?: Platform.isMobile) {
             BarDivider()
             ScaleTool(app, s.scale, labels, big)
@@ -372,10 +376,11 @@ private fun RightZone(
 /**
  * Groups of buttons, separated by spacing and a hairline instead of a box around each. When they do not fit, the
  * least important ones ([collapseOrder]) give way into one "⋯" menu at the end: the bar never scrolls sideways
- * and never wraps.
+ * and never wraps. The groups keep off the room [BarRoom.spare] the time readout can give up; they take it only
+ * when without it not even the menu would fit, so that what gave way can always be reached from the bar.
  */
 @Composable
-private fun GroupsRow(app: AppState, ed: EditorState, groups: List<BarGroup>, labels: Boolean, big: Boolean, modifier: Modifier = Modifier) {
+private fun GroupsRow(app: AppState, ed: EditorState, groups: List<BarGroup>, labels: Boolean, big: Boolean, room: BarRoom, modifier: Modifier = Modifier) {
     androidx.compose.ui.layout.SubcomposeLayout(modifier) { cs ->
         val loose = Constraints(0, Constraints.Infinity, 0, cs.maxHeight)
         // each group with the line before it, measured on its own
@@ -401,7 +406,15 @@ private fun GroupsRow(app: AppState, ed: EditorState, groups: List<BarGroup>, la
         val hidden = mutableSetOf<String>()
         fun width() = parts.withIndex().filter { groups[it.index].id !in hidden }.sumOf { it.value.width } + (if (hidden.isEmpty()) 0 else moreW)
         val order = collapseOrder.filter { id -> groups.any { it.id == id } } + groups.map { it.id }.filter { it !in collapseOrder }
-        for (id in order) { if (width() <= cs.maxWidth) break; hidden.add(id) }
+        fun collapse(limit: Int) { hidden.clear(); for (id in order) { if (width() <= limit) break; hidden.add(id) } }
+        collapse((cs.maxWidth - room.spare).coerceAtLeast(0))
+        // the menu does not fit in the groups' own room: they take the readout's spare room too, rather than leave
+        // the bar with neither the groups nor the menu while the readout is mostly empty
+        if (width() > cs.maxWidth - room.spare) collapse(cs.maxWidth)
+        // what the right zone needs at least: its own controls (the rest of its room) and the menu; the file's name
+        // gives way to that on the next layout (a value that changes only with the bar's style)
+        val need = (room.rightMax - cs.maxWidth).coerceAtLeast(0) + (if (groups.isEmpty()) 0 else moreW)
+        if (room.need != need) room.need = need
         // not even the menu fits: nothing is drawn rather than drawn over the next control (☰ keeps every command)
         val noRoom = width() > cs.maxWidth
         EditorProbe.collapsed = hidden.size
@@ -452,38 +465,73 @@ internal fun BarDivider() {
 }
 
 /**
- * The three zones. The middle one is placed over the middle of the canvas (not of the window), so the playback
- * controls stand above the recording; it moves aside when a zone would overlap it.
+ * The three zones. The middle one (playback and the time readout after it) is placed over the middle of the canvas
+ * (not of the window), so the playback controls stand above the recording; it moves aside when a zone would
+ * overlap it.
+ *
+ * The readout asks for [TimeReadoutWidth], room for a whole selection, though most of the time it shows one time
+ * or "–". When the right zone would otherwise have no room even for the overflow menu, the readout gives it up to
+ * the part above [TimeReadoutMin] ([BarRoom.spare]); elsewhere the bar is laid out as before. Its width follows the
+ * bar only, never what it shows, so nothing moves when a selection appears or playback starts.
  */
 @Composable
 private fun BarLayout(
     height: Dp,
     modifier: Modifier,
+    room: BarRoom,
     left: @Composable () -> Unit,
     centre: @Composable () -> Unit,
+    time: @Composable () -> Unit,
     right: @Composable () -> Unit,
 ) {
     // the bar's own place in the window: the canvas bounds are in window coordinates
     val barLeft = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    Layout({ Box { left() }; Box { centre() }; Box { right() } }, modifier.fillMaxWidth().height(height)
+    Layout({ Box { left() }; Box { centre() }; Box { time() }; Box { right() } }, modifier.fillMaxWidth().height(height)
         .onGloballyPositioned { barLeft.floatValue = it.positionInRoot().x }) { measurables, cs ->
         val gap = 8.dp.roundToPx()
+        val w = cs.maxWidth
         val h = cs.maxHeight
         fun loose(max: Int) = Constraints(0, max.coerceAtLeast(0), 0, h)
-        val l = measurables[0].measure(loose(cs.maxWidth / 2))
-        val cen = measurables[1].measure(loose(cs.maxWidth - l.width - 2 * gap))
-        val r = measurables[2].measure(loose(cs.maxWidth - l.width - cen.width - 2 * gap))
-        layout(cs.maxWidth, h) {
+        val cen = measurables[1].measure(loose(w - 2 * gap))
+        // the space between the playback buttons and the time (it was 4 + 6 + 4 dp inside one row)
+        val timeGap = if (cen.width > 0) 14.dp.roundToPx() else 0
+        // the file takes up to half the bar, but leaves the right zone its own controls and the overflow menu:
+        // a long name is cut short rather than the editing tools leaving the bar with no menu for them
+        val l = measurables[0].measure(loose(minOf(w / 2, w - cen.width - timeGap - 2 * gap - TimeReadoutMin.roundToPx() - room.need)))
+        val free = w - l.width - cen.width - timeGap - 2 * gap
+        // the right zone is measured with the readout's spare room in, the groups keep off it unless they need it
+        room.spare = (TimeReadoutWidth - TimeReadoutMin).roundToPx()
+        room.rightMax = (free - TimeReadoutMin.roundToPx()).coerceAtLeast(0)
+        val r = measurables[3].measure(loose(room.rightMax))
+        val tw = (free - r.width).coerceIn(0, TimeReadoutWidth.roundToPx())
+        val t = measurables[2].measure(Constraints(tw, tw, 0, h))
+        layout(w, h) {
             fun y(ph: Int) = ((h - ph) / 2).coerceAtLeast(0)
             l.place(gap / 2, y(l.height))
-            r.place(cs.maxWidth - r.width - gap / 2, y(r.height))
+            r.place(w - r.width - gap / 2, y(r.height))
             // over the canvas when it fits there, otherwise as close to it as the other zones allow
-            val middle = CanvasBounds.middle?.let { (it - barLeft.floatValue).toInt() } ?: (cs.maxWidth / 2)
+            val middle = CanvasBounds.middle?.let { (it - barLeft.floatValue).toInt() } ?: (w / 2)
+            val zone = cen.width + timeGap + t.width
             val lo = l.width + gap
-            val hi = (cs.maxWidth - r.width - cen.width - gap).coerceAtLeast(lo)
-            cen.place((middle - cen.width / 2).coerceIn(lo, hi), y(cen.height))
+            val hi = (w - r.width - zone - gap).coerceAtLeast(lo)
+            val x = (middle - zone / 2).coerceIn(lo, hi)
+            cen.place(x, y(cen.height))
+            // the time on the playback buttons' middle line, as in their row
+            t.place(x + cen.width + timeGap, if (cen.height > 0) y(cen.height) + kotlin.math.round((cen.height - t.height) / 2f).toInt() else y(t.height))
         }
     }
+}
+
+/**
+ * How [BarLayout] and [GroupsRow] share the bar, in pixels. [spare]: room the time readout can give up on a
+ * narrow bar; [rightMax]: the room given to the right zone. Both written by [BarLayout] just before it measures the
+ * right zone, read by [GroupsRow] there. [need]: what the right zone needs at least (its controls and the overflow
+ * menu), written by [GroupsRow]; [BarLayout] keeps the file's room under it, so a change lays the bar out again.
+ */
+internal class BarRoom {
+    var spare = 0
+    var rightMax = 0
+    var need by androidx.compose.runtime.mutableIntStateOf(0)
 }
 
 /** One toolbar button: an icon, or an icon with its name under it (the labelled style). */
