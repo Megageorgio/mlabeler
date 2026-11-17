@@ -76,23 +76,39 @@ private val spectrogramT = L("Spectrogram colours (quiet → loud)", "Цвета
 private val addStop = L("Add a colour", "Добавить цвет")
 private val copyName = L("{0} (copy)", "{0} (копия)")
 
+private val groupCurves = L("Pitch and notes", "Высота тона и ноты")
+private val formantsT = L("Formants", "Форманты")
+private val otoMarkersT = L("Oto markers", "Маркеры oto")
+private val otoMarkerNames = listOf("Offset", "Overlap", "Preutterance", "Fixed", "Cutoff")
 private val colorNames = mapOf(
     "bg" to L("Background", "Фон"), "panel" to L("Panels", "Панели"), "panelAlt" to L("Panels, second shade", "Панели, второй оттенок"),
     "border" to L("Borders", "Рамки"), "text" to L("Text", "Текст"), "muted" to L("Secondary text", "Второстепенный текст"),
     "accent" to L("Accent", "Акцент"), "onAccent" to L("Text on accent", "Текст на акценте"),
     "danger" to L("Errors", "Ошибки"), "ok" to L("Good", "Хорошо"), "warn" to L("Warnings", "Предупреждения"),
+    "note" to L("Notes over the pitch", "Ноты на линии высоты"), "pitch" to L("Pitch curve", "Линия высоты тона"),
+    "pianoWhite" to L("Piano: white keys", "Пианино: белые клавиши"), "pianoBlack" to L("Piano: black keys", "Пианино: чёрные клавиши"),
+    "pianoLine" to L("Piano: lines between keys", "Пианино: линии между клавишами"),
     "laneBg" to L("Audio background", "Фон звука"), "wave" to L("Waveform", "Волна"), "waveCenter" to L("Zero line", "Нулевая линия"),
     "bound" to L("Boundaries", "Границы"), "boundSelected" to L("Selected boundary", "Выбранная граница"),
     "intervalSelected" to L("Selected interval", "Выбранный интервал"), "intervalHover" to L("Interval under the mouse", "Интервал под мышью"),
     "playhead" to L("Playhead", "Позиция воспроизведения"), "cursor" to L("Cursor", "Курсор"),
     "selectionRange" to L("Selected range", "Выделенный фрагмент"), "tierText" to L("Label text", "Текст меток"),
+    "intervalFrame" to L("Frame of the selected interval", "Рамка выбранного интервала"),
 )
 private val groups = listOf(
     groupUi to listOf("bg", "panel", "panelAlt", "border", "text", "muted", "accent", "onAccent"),
     groupStatus to listOf("danger", "ok", "warn"),
-    groupTimeline to listOf("laneBg", "wave", "waveCenter", "bound", "boundSelected", "intervalSelected", "intervalHover",
+    groupTimeline to listOf("laneBg", "wave", "waveCenter", "bound", "boundSelected", "intervalSelected", "intervalFrame", "intervalHover",
         "playhead", "cursor", "selectionRange", "tierText"),
+    groupCurves to listOf("pitch", "note", "pianoWhite", "pianoBlack", "pianoLine"),
 )
+private val cursorLineT = L("Cursor line", "Линия курсора")
+private val boundTabT = L("A tab on top of the selected boundary", "Флажок над выбранной границей")
+internal val calmDarkT = L("Calm dark", "Спокойная тёмная")
+
+/** Names of the built-in themes, for the swatches here and at the first start. */
+internal fun builtInThemeNames() = mapOf("modern-dark" to S.themeModernDark(), "calm-dark" to calmDarkT(), "modern-light" to S.themeModernLight(),
+    "retro" to S.themeRetro(), "retro-fairy" to S.themeFairy(), "contrast" to S.themeContrast(), "mintaka" to S.themeMintaka())
 
 /** Settings page: pick a theme; copies of themes can be changed in every detail. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -102,7 +118,7 @@ fun ThemesPage(app: AppState) {
     val s = app.settings
     val data = Platform.dataDir()
     val current = Themes.custom.firstOrNull { it.tokens.id == s.theme }
-    val names = mapOf("modern-dark" to S.themeModernDark(), "modern-light" to S.themeModernLight(), "retro" to S.themeRetro(), "retro-fairy" to S.themeFairy(), "contrast" to S.themeContrast(), "mintaka" to S.themeMintaka())
+    val names = builtInThemeNames()
     Fold(themesT()) {
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (t in Themes.builtIn) ThemeSwatch(t, names[t.id] ?: t.id, s.theme == t.id) { app.update { it.copy(theme = t.id) } }
@@ -184,6 +200,11 @@ private fun ThemeEditor(app: AppState, theme: CustomTheme) {
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((k, t) in listOf("dash" to dashT, "dot" to dotT, "solid" to solidT)) Chip(t(), tokens.boundStyle == k) { change(tokens.copy(boundStyle = k)) }
         }
+        Text(cursorLineT(), color = c.text, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((k, t) in listOf("dash" to dashT, "solid" to solidT)) Chip(t(), tokens.cursorStyle == k) { change(tokens.copy(cursorStyle = k)) }
+        }
+        SwitchLine(boundTabT(), tokens.boundTab) { change(tokens.copy(boundTab = it)) }
     }
     Fold(windowStyleT()) {
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -192,6 +213,15 @@ private fun ThemeEditor(app: AppState, theme: CustomTheme) {
     }
     Fold(tierColorsT()) {
         ColorList(tokens.tierColors, minCount = 1) { change(tokens.copy(tierColors = it)) }
+    }
+    // fixed lists: one colour for each formant and each marker
+    Fold(formantsT()) {
+        for ((i, col) in tokens.formants.withIndex()) ColorRow("F${i + 1}", col) { v -> change(tokens.copy(formants = tokens.formants.mapIndexed { j, x -> if (j == i) v else x })) }
+    }
+    Fold(otoMarkersT()) {
+        for ((i, col) in tokens.otoMarkers.withIndex()) ColorRow(otoMarkerNames.getOrElse(i) { "${i + 1}" }, col) { v ->
+            change(tokens.copy(otoMarkers = tokens.otoMarkers.mapIndexed { j, x -> if (j == i) v else x }))
+        }
     }
     Fold(spectrogramT()) {
         Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(c.radius)).background(Brush.horizontalGradient(tokens.spectrogram)))

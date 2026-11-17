@@ -79,20 +79,54 @@ data class Tokens(
     val laneAlpha: Float = -1f,
     /** How the program's own window title looks (menus in the window title): "" plain, "xp" blue and rounded, "classic" a flat stripe. */
     val windowStyle: String = "",
+    // more of the canvas from the theme (UX spec C4); the defaults are the colours used before, made for dark lanes
+    /** Note bars in the pitch lane (drawn half see-through) and their names. */
+    val note: Color = Color.White,
+    /** The pitch curve. */
+    val pitch: Color = Color(0xFF39E1FF),
+    /** F1, F2, F3 over the spectrogram. */
+    val formants: List<Color> = listOf(Color(0xFFFF4D4D), Color(0xFFFFB020), Color(0xFF7CFF6B)),
+    /** Piano keys at the left of the pitch lane: the white keys, the black keys, the line between two white keys. */
+    val pianoWhite: Color = Color(0xFFE6E6EA),
+    val pianoBlack: Color = Color(0xFF26262C),
+    val pianoLine: Color = Color(0xFF9A9AA2),
+    /** Oto markers: offset, overlap, preutterance, fixed, cutoff (the usual oto editor colours). */
+    val otoMarkers: List<Color> = listOf(Color(0xFF4F8DFF), Color(0xFF3CC47C), Color(0xFFFF4D5E), Color(0xFFFF8FD0), Color(0xFF4F8DFF)),
     /** Set by the app (not stored in theme files): the panel colours made solid, for menus, tooltips and dialogs. */
     val popup: Color = Color.Unspecified,
     val popupAlt: Color = Color.Unspecified,
+    /**
+     * The frame around the selected interval and the box of a selected name over the audio (Unspecified = [accent]).
+     * With [boundSelected] it is the colour of the selection, which the data keep for themselves (UX spec C1).
+     */
+    val intervalFrame: Color = Color.Unspecified,
+    /** How the cursor line looks: "solid" or "dash" (the playhead is always solid, so the two differ by form too). */
+    val cursorStyle: String = "solid",
+    /** A selected boundary gets a small tab at its top, so it is told from the playhead by form, not colour alone. */
+    val boundTab: Boolean = false,
 )
+
+/** [Tokens.intervalFrame] as used. */
+val Tokens.selectionFrame: Color get() = if (intervalFrame != Color.Unspecified) intervalFrame else accent
 
 private fun hex(v: Long) = Color(v or 0xFF000000)
 
+/** Marker colours for light lanes, where the usual ones are too pale (pink, light green). */
+private val otoOnLight = listOf(Color(0xFF2F6FE0), Color(0xFF1F9A5A), Color(0xFFE0283C), Color(0xFFC2407F), Color(0xFF2F6FE0))
+private val formantsOnLight = listOf(Color(0xFFC62828), Color(0xFFB86E00), Color(0xFF2A8A2A))
+
 object Themes {
     private val magma = listOf(0x000004L, 0x1c1044L, 0x4f127bL, 0x812581L, 0xb5367aL, 0xe55964L, 0xfb8761L, 0xfec287L, 0xfcfdbfL).map(::hex)
+    /**
+     * Magma with a quieter floor: the quiet part (noise, where magma is a saturated purple) darker and greyer, the
+     * loud part — the harmonics, the information — as bright as in magma (UX spec C1, the calm-dark theme).
+     */
+    private val magmaCalm = listOf(0x0b0b10L, 0x141219L, 0x1f1a28L, 0x352540L, 0x6a2f6aL, 0xc0476fL, 0xfb8761L, 0xfec287L, 0xfcfdbfL).map(::hex)
     private val ice = listOf(0x0b0e14L, 0x14233aL, 0x1d4e7aL, 0x2b84a8L, 0x5fbfc9L, 0xb6e6e2L, 0xf4fbf7L).map(::hex)
     private val gray = listOf(0x0f0f0fL, 0xf0f0f0L).map(::hex)
     private val paper = listOf(0xfbfaf7L, 0xd8d3c8L, 0x8a8577L, 0x34322dL, 0x000000L).map(::hex)
 
-    val palettes = mapOf("magma" to magma, "ice" to ice, "gray" to gray, "paper" to paper)
+    val palettes = mapOf("magma" to magma, "magma-calm" to magmaCalm, "ice" to ice, "gray" to gray, "paper" to paper)
 
     val modernDark = Tokens(
         id = "modern-dark", dark = true,
@@ -106,6 +140,25 @@ object Themes {
         spectrogram = magma, radius = 8.dp, borderWidth = 1.dp, square = false,
     )
 
+    /**
+     * A calmer look to choose (UX spec C1): the interface keeps mLabeler's green accent, while the data get their
+     * own colours — a neutral grey-green waveform, one amber for everything selected (used for nothing else), a
+     * spectrogram with a quieter floor, a dashed cursor and a tab on the selected boundary.
+     */
+    val calmDark = Tokens(
+        id = "calm-dark", dark = true,
+        bg = hex(0x16181c), panel = hex(0x1d2026), panelAlt = hex(0x252932), border = hex(0x323743),
+        text = hex(0xe6e8ec), muted = hex(0x8c93a1), accent = hex(0xa6cf82), onAccent = hex(0x15240c),
+        danger = hex(0xff6b6b), ok = hex(0x4fc9b0), warn = hex(0xff9e57),
+        laneBg = hex(0x121419), wave = hex(0xccd3c1), waveCenter = hex(0x2a2f3a),
+        bound = hex(0xc9cfdb), boundSelected = hex(0xffc247), intervalSelected = Color(0x40ffc247), intervalHover = Color(0x1fffffff),
+        playhead = hex(0xff5c7a), cursor = Color(0x99e6e8ec), selectionRange = Color(0x26ffc247),
+        // amber is the selection's: the third tier colour (amber in modern-dark) is coral here
+        tierText = hex(0xe6e8ec), tierColors = listOf(hex(0xa6cf82), hex(0x7aa2ff), hex(0xf28b82), hex(0xd99cff), hex(0x5fd0d6)),
+        spectrogram = magmaCalm, radius = 8.dp, borderWidth = 1.dp, square = false,
+        intervalFrame = hex(0xffc247), cursorStyle = "dash", boundTab = true,
+    )
+
     val modernLight = Tokens(
         id = "modern-light", dark = false,
         bg = hex(0xf4f5f7), panel = hex(0xffffff), panelAlt = hex(0xeef0f4), border = hex(0xd9dde4),
@@ -116,6 +169,7 @@ object Themes {
         playhead = hex(0xe03159), cursor = Color(0x881b1f27), selectionRange = Color(0x224e8a2c),
         tierText = hex(0x1b1f27), tierColors = listOf(hex(0x4e8a2c), hex(0x3461d1), hex(0xb7791f), hex(0x8e44c4), hex(0x0e8a91)),
         spectrogram = paper, radius = 8.dp, borderWidth = 1.dp, square = false,
+        note = hex(0x1b1f27), pitch = hex(0x0a7fb0), formants = formantsOnLight, otoMarkers = otoOnLight,
     )
 
     /** Square corners, hard borders, flat colours, monospace text. */
@@ -130,6 +184,8 @@ object Themes {
         tierText = hex(0x000000), tierColors = listOf(hex(0x000080), hex(0x006000), hex(0x806000), hex(0x800080), hex(0x008080)),
         spectrogram = gray.reversed(), radius = 0.dp, borderWidth = 1.dp, square = true, mono = true, checkboxes = true,
         windowStyle = "xp",
+        note = hex(0x000000), pitch = hex(0x0070c0), formants = listOf(hex(0xc00000), hex(0xa06000), hex(0x008000)),
+        otoMarkers = listOf(hex(0x0000c0), hex(0x008000), hex(0xc00000), hex(0xc000c0), hex(0x0000c0)),
     )
 
     val contrast = Tokens(
@@ -156,6 +212,7 @@ object Themes {
         tierText = hex(0x000000), tierColors = listOf(hex(0x000080), hex(0x006000), hex(0x806000), hex(0x800080), hex(0x008080)),
         spectrogram = listOf(hex(0xf0f0f0), hex(0xff0063)), radius = 10.dp, borderWidth = 1.dp, square = true, mono = true, checkboxes = true,
         boundLine = hex(0xff008b), boundWidth = 1f, boundStyle = "dash",
+        note = hex(0x000000), pitch = hex(0x0077aa), formants = formantsOnLight, otoMarkers = otoOnLight,
     )
 
     /** Autumn browns with slate accents, dark ink on light lanes. */
@@ -171,9 +228,11 @@ object Themes {
         spectrogram = listOf(hex(0xcfc1b2), hex(0x776e66), hex(0x302c29)),
         radius = 4.dp, borderWidth = 1.5.dp, square = false, mono = true,
         boundLine = Color(0xe5374f62), boundWidth = 1f, boundStyle = "dash",
+        // a dark theme with light lanes: the canvas colours are those for light lanes
+        note = hex(0x100806), pitch = hex(0x1d5f8a), formants = formantsOnLight, otoMarkers = otoOnLight,
     )
 
-    val builtIn = listOf(modernDark, modernLight, retro, fairy, contrast, mintaka)
+    val builtIn = listOf(modernDark, calmDark, modernLight, retro, fairy, contrast, mintaka)
 
     /** Themes from files (see ThemeFiles). */
     var custom by androidx.compose.runtime.mutableStateOf<List<CustomTheme>>(emptyList())

@@ -87,6 +87,7 @@ import mlabeler.app.state.ViewSettings
 import mlabeler.app.theme.T
 import mlabeler.app.theme.Themes
 import mlabeler.app.theme.Tokens
+import mlabeler.app.theme.selectionFrame
 import mlabeler.core.check.Problem
 import mlabeler.core.check.Severity
 import mlabeler.core.dsp.Spectrogram
@@ -280,8 +281,8 @@ internal fun DrawScope.drawTimeline(
         }
         t += minor
     }
-    // overview of the whole file at the bottom of the ruler
-    if (dur > 0) {
+    // overview of the whole file at the bottom of the ruler; the minimap shows the same, so only one of them (C5)
+    if (dur > 0 && !ed.app.settings.layout.minimap) {
         val ox0 = (v0 / dur * w).toFloat().coerceIn(0f, w)
         val ox1 = ((v0 + w / pps) / dur * w).toFloat().coerceIn(0f, w)
         drawRect(c.accent.copy(alpha = 0.55f), Offset(ox0, g.ruler - 2 * px), Size(max(2 * px, ox1 - ox0), 2 * px))
@@ -437,11 +438,14 @@ internal fun DrawScope.drawTimeline(
                     } },
                 )
             }
+            // a selected boundary has a tab at its top: told from the playhead by its form, not by colour alone
+            if (selected && c.boundTab) drawRect(c.boundSelected, Offset(xx - 4 * px, g.audioTop), Size(8 * px, 5 * px))
         }
         if (sel is Selection.Interval && sel.ref.tier == ed.guideTier && sel.ref.index < guide.size) {
             val a = x(guide.startOf(sel.ref.index))
             val b = x(guide.endOf(sel.ref.index))
-            drawRect(c.intervalSelected.copy(alpha = c.intervalSelected.alpha * 0.45f), Offset(a, g.audioTop), Size(b - a, g.audioBottom - g.audioTop))
+            // light enough over the audio that the waveform stays readable under it (about 18% for a 25% selection)
+            drawRect(c.intervalSelected.copy(alpha = c.intervalSelected.alpha * 0.72f), Offset(a, g.audioTop), Size(b - a, g.audioBottom - g.audioTop))
         }
     }
 
@@ -468,13 +472,15 @@ internal fun DrawScope.drawTimeline(
             for ((top, bottom) in areas) {
                 if (bottom - top < bh + 4 * px) continue
                 val by = (top + (bottom - top) * g.namesY - bh / 2).coerceIn(top + 2 * px, bottom - bh - 2 * px)
-                drawRoundRect(if (selected) c.accent else c.panel.copy(alpha = 0.82f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(4 * px))
-                drawText(lay, color = if (selected) c.onAccent else c.text, topLeft = Offset(bx + 4 * px, by + px))
+                drawRoundRect(if (selected) c.selectionFrame else c.panel.copy(alpha = 0.82f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(4 * px))
+                drawText(lay, color = if (selected) selectedNameText(c) else c.text, topLeft = Offset(bx + 4 * px, by + px))
             }
         }
     }
 
     // tiers
+    val nameStyle = tierStyle.copy(fontSize = 10.sp, color = c.muted)
+    val labelH = tc.text("Ag", tierStyle).size.height
     for ((k, tier) in doc.tiers.withIndex()) {
         val top = g.tierTop(k)
         val bottom = top + g.tierH
@@ -484,10 +490,17 @@ internal fun DrawScope.drawTimeline(
         drawLine(if (g.overlay) c.accent.copy(alpha = 0.6f) else c.border, Offset(0f, top), Offset(w, top), px)
         val tierColor = c.tierColors[k % c.tierColors.size]
         drawRect(tierColor, Offset(0f, top), Size(3 * px, g.tierH))
+        // the tier's name sits in the top left corner; when the tier is tall enough the labels are centred below it,
+        // so the name never covers the first label (UX spec C2); a lower tier shows the name only where no label is
+        val layoutName = tc.text(tier.name, nameStyle, single = false)
+        val band = layoutName.size.height + 2 * px
+        val roomy = g.tierH >= band + labelH + 2 * px
+        val labelTop = if (roomy) top + band else top
         clipRect(0f, top, w, bottom) {
+            var firstText = Float.POSITIVE_INFINITY
             when (tier) {
                 is IntervalTier -> {
-                    drawIntervalTier(ed, k, tier, top, bottom, c, tc, tierStyle, problemsByTier[k].orEmpty(), ::x, tEnd)
+                    firstText = drawIntervalTier(ed, k, tier, top, bottom, c, tc, tierStyle, problemsByTier[k].orEmpty(), ::x, tEnd, labelTop)
                     // what autolabel, a plugin or undo has just changed, fading out
                     val glow = ed.changeGlow
                     if (glow > 0f) ed.changedSpans[k]?.forEach { (a, b) ->
@@ -505,7 +518,8 @@ internal fun DrawScope.drawTimeline(
                     if (p.time < v0 || p.time > tEnd) continue
                     val xx = x(p.time)
                     drawLine(c.bound, Offset(xx, top), Offset(xx, bottom), px)
-                    safeText(tc, p.text, Offset(xx + 3 * px, top + 4 * px), tierStyle)
+                    if (p.text.isNotEmpty()) firstText = min(firstText, xx + 3 * px)
+                    safeText(tc, p.text, Offset(xx + 3 * px, if (roomy) labelTop + px else top + 4 * px), tierStyle)
                 }
                 is NoteTier -> for ((ni, n) in tier.notes.withIndex()) {
                     if (n.end < v0 || n.start > tEnd) continue
@@ -516,14 +530,17 @@ internal fun DrawScope.drawTimeline(
                     drawRect(tierColor.copy(alpha = if (n.pitch == null) 0.08f else 0.25f), Offset(a, top + 3 * px), Size(b - a, g.tierH - 6 * px))
                     drawLine(c.bound.copy(alpha = 0.5f), Offset(a, top), Offset(a, bottom), px)
                     val label = mlabeler.core.format.NoteNames.format(n.pitch) + if (n.slur) " ~" else ""
-                    if (b - a > 24 * px) safeText(tc, label, Offset(a + 4 * px, top + 4 * px), tierStyle.copy(fontSize = 11.sp))
+                    if (b - a > 24 * px) {
+                        firstText = min(firstText, a + 4 * px)
+                        safeText(tc, label, Offset(a + 4 * px, if (roomy) labelTop + px else top + 4 * px), tierStyle.copy(fontSize = 11.sp))
+                    }
                 }
             }
-            // tier name
-            val name = tier.name
-            val layoutName = tc.text(name, tierStyle.copy(fontSize = 10.sp, color = c.muted), single = false)
-            drawRect(c.panel.copy(alpha = 0.85f), Offset(4 * px, bottom - layoutName.size.height - 3 * px), Size(layoutName.size.width + 6f * px, layoutName.size.height.toFloat() + 2 * px))
-            drawText(layoutName, topLeft = Offset(7 * px, bottom - layoutName.size.height - 2 * px))
+            val nameW = layoutName.size.width + 6f * px
+            if (roomy || firstText > 4 * px + nameW + 2 * px) {
+                drawRect(c.panel.copy(alpha = 0.85f), Offset(4 * px, top + px), Size(nameW, layoutName.size.height.toFloat() + px))
+                drawText(layoutName, topLeft = Offset(7 * px, top + px))
+            }
         }
     }
     if (doc.tiers.isNotEmpty()) drawLine(c.border, Offset(0f, g.tiersTop + g.tierH * doc.tiers.size), Offset(w, g.tiersTop + g.tierH * doc.tiers.size), px)
@@ -544,11 +561,21 @@ internal fun DrawScope.drawIntervalTier(
     problemIdx: Map<Int, Problem>,
     x: (Double) -> Float,
     tEnd: Double,
-) {
+    labelTop: Float = top,
+): Float {
     val px = density
     val sel = ed.selection
     val first = tier.indexAt(ed.viewStart).let { if (it < 0) 0 else it }
     val h = bottom - top
+    // the labels are centred between [labelTop] and the bottom (the tier's name may be above them)
+    val lh = bottom - labelTop
+    // where the leftmost label starts, so the tier's name can keep clear of it
+    var firstText = Float.POSITIVE_INFINITY
+    // every labelled interval a light region of the tier's colour, neighbours a little apart (UX spec C2)
+    val tierColor = c.tierColors[k % c.tierColors.size]
+    val fill = tierColor.copy(alpha = 0.07f)
+    val fillAlt = tierColor.copy(alpha = 0.10f)
+    val pauses = ed.app.settings.checks.pauses
     // a light tint by the kind of phoneme, in the theme's own lane colours
     val tint = ed.app.settings.layout.phonemeColors && (k == ed.doc?.phonemeTierIndex() || tier.name == mlabeler.core.format.SegUnits.TIER)
     val tintAlpha = if (c.dark) 0.11f else 0.09f
@@ -566,7 +593,7 @@ internal fun DrawScope.drawIntervalTier(
         if (selected) {
             drawRect(c.intervalSelected, Offset(a, top), Size(b - a, h))
             // a clear frame, so the selected phoneme is easy to see
-            drawRect(c.accent, Offset(a + px, top + px), Size(max(0f, b - a - 2 * px), h - 2 * px), style = Stroke(2 * px))
+            drawRect(c.selectionFrame, Offset(a + px, top + px), Size(max(0f, b - a - 2 * px), h - 2 * px), style = Stroke(2 * px))
         }
         val text = tier.texts[i]
         if (text.isEmpty()) {
@@ -578,6 +605,10 @@ internal fun DrawScope.drawIntervalTier(
                 mlabeler.core.model.PhonemeKinds.Kind.Pause -> pauseTint
             }
             drawRect(col, Offset(a, top), Size(b - a, h))
+        } else if (!selected && text !in pauses && b - a >= 1.5f * px) {
+            // an interval is a region of the tier's colour; pauses stay bare (thinner than a pixel or two, far out,
+            // the fills would only add up to noise)
+            drawRect(if (i % 2 == 0) fill else fillAlt, Offset(a, top), Size(b - a, h))
         }
         // a phoneme squeezed between two boundaries that look like one line: a small mark shows it's there
         if (b - a < 5 * px && tier.durationOf(i) < 0.03 && (a + b) / 2 - lastMark > 12 * px) {
@@ -605,7 +636,9 @@ internal fun DrawScope.drawIntervalTier(
             val layout = tc.text(text, style)
             val shown = min(layout.size.width, width.toInt().coerceIn(1, 100_000))
             val tx = va + (vb - va - shown) / 2
-            drawTextCut(layout, max(va + 3 * px, tx), top + (h - layout.size.height) / 2 - 2 * px, shown)
+            val lx = max(va + 3 * px, tx)
+            if (lx < firstText) firstText = lx
+            drawTextCut(layout, lx, labelTop + (lh - layout.size.height) / 2 - 2 * px, shown)
         }
     }
     // boundaries (dense ones thinned out when zoomed far out)
@@ -619,7 +652,10 @@ internal fun DrawScope.drawIntervalTier(
         if (!selected && xx - lastX < 3 * px) continue
         lastX = xx
         drawLine(if (selected) c.boundSelected else c.bound, Offset(xx, top), Offset(xx, bottom), if (selected) 3 * px else px)
+        // the same tab as over the audio: the selected boundary has a form of its own, not only a colour
+        if (selected && c.boundTab) drawRect(c.boundSelected, Offset(xx - 4 * px, top), Size(8 * px, 5 * px))
     }
+    return firstText
 }
 
 @Suppress("unused")
@@ -645,20 +681,61 @@ internal fun DrawScope.drawTextCut(layout: androidx.compose.ui.text.TextLayoutRe
 
 internal fun EditorState.laneTiers() = if (mode == Mode.Oto) 0 else (doc?.tiers?.size ?: 0) + referenceTiers.size
 
+/** Text on the box of a selected name: the accent's own text colour, or dark/light on a selection colour of its own. */
+private fun selectedNameText(c: Tokens): Color =
+    if (c.intervalFrame == Color.Unspecified) c.onAccent
+    else if (c.intervalFrame.red * 0.2126f + c.intervalFrame.green * 0.7152f + c.intervalFrame.blue * 0.0722f > 0.5f) Color(0xFF1A1405) else Color.White
+
+/**
+ * Dash effects of the cursor layer, kept here: that layer is redrawn on every mouse move and gets no cache of its
+ * own (it is drawn by [drawCursor], which the Timeline calls without one).
+ */
+private val cursorDashes = HashMap<Float, PathEffect>()
+
 internal fun DrawScope.drawCursor(ed: EditorState, g: Geom, c: Tokens, x: (Double) -> Float) {
     val px = density
-    ed.cursor?.let { cur -> val xx = x(cur); if (xx in 0f..size.width) drawLine(c.cursor, Offset(xx, g.ruler), Offset(xx, g.height), px) }
+    // the cursor and the playhead differ by form as well as colour: dashed thin against solid thick (UX spec C1)
+    ed.cursor?.let { cur ->
+        val xx = x(cur)
+        if (xx in 0f..size.width) {
+            val dash = if (c.cursorStyle == "dash") cursorDashes.getOrPut(px) { PathEffect.dashPathEffect(floatArrayOf(5 * px, 4 * px)) } else null
+            drawLine(c.cursor, Offset(xx, g.ruler), Offset(xx, g.height), px, pathEffect = dash)
+        }
+    }
     ed.playhead?.let { p -> val xx = x(p); if (xx in 0f..size.width) drawLine(c.playhead, Offset(xx, 0f), Offset(xx, g.height), 2 * px) }
+    drawHoverInterval(ed, g, c, x)
 }
 
-/** Marker colours follow the usual oto editor convention. */
-internal val otoColors = mapOf(
-    mlabeler.core.format.OtoMarker.Left to Color(0xFF4F8DFF),
-    mlabeler.core.format.OtoMarker.Overlap to Color(0xFF3CC47C),
-    mlabeler.core.format.OtoMarker.Preutterance to Color(0xFFFF4D5E),
-    mlabeler.core.format.OtoMarker.Consonant to Color(0xFFFF8FD0),
-    mlabeler.core.format.OtoMarker.Right to Color(0xFF4F8DFF),
+/**
+ * The interval under the pointer, lit a little (UX spec C2), drawn on the cursor layer before the lines: that layer
+ * follows the mouse anyway, so the picture under it is not drawn again. The pointer's height is not known here, so
+ * it is the active tier's interval.
+ */
+internal fun DrawScope.drawHoverInterval(ed: EditorState, g: Geom, c: Tokens, x: (Double) -> Float) {
+    val cur = ed.cursor ?: return
+    if (ed.mode != Mode.Labels || c.intervalHover.alpha <= 0f) return
+    val k = ed.activeTier
+    val tier = ed.doc?.tiers?.getOrNull(k) as? IntervalTier ?: return
+    val i = tier.indexAt(cur)
+    val sel = ed.selection
+    if (i < 0 || tier.texts[i].isEmpty() || sel is Selection.Interval && sel.ref.tier == k && sel.ref.index == i) return
+    val top = g.tierTop(k)
+    val a = max(x(tier.startOf(i)), 0f)
+    val b = min(x(tier.endOf(i)), size.width)
+    if (b > a && top < g.height) drawRect(c.intervalHover, Offset(a, top), Size(b - a, min(g.tierH, g.height - top)))
+}
+
+/** The oto markers in the order of [Tokens.otoMarkers]. */
+private val otoMarkerOrder = listOf(
+    mlabeler.core.format.OtoMarker.Left, mlabeler.core.format.OtoMarker.Overlap, mlabeler.core.format.OtoMarker.Preutterance,
+    mlabeler.core.format.OtoMarker.Consonant, mlabeler.core.format.OtoMarker.Right,
 )
+
+/** A marker's colour from the theme (the usual oto editor colours, darker on light lanes). */
+internal fun otoColor(c: Tokens, m: mlabeler.core.format.OtoMarker): Color {
+    val i = otoMarkerOrder.indexOf(m)
+    return c.otoMarkers.getOrNull(i) ?: Themes.modernDark.otoMarkers[i]
+}
 
 internal fun DrawScope.drawOto(
     ed: EditorState, g: Geom, c: Tokens, tc: TimelineCache,
@@ -683,9 +760,9 @@ internal fun DrawScope.drawOto(
     // the same entry from the compared oto.ini, dashed
     ed.oto.referenceFor(e)?.let { r ->
         val ra = ed.oto.absolute(r)
-        for ((m, col) in otoColors) {
+        for (m in otoMarkerOrder) {
             val xx = x(ra.get(m) / 1000)
-            drawLine(col.copy(alpha = 0.8f), Offset(xx, top), Offset(xx, bottom), 1.5f * px, pathEffect = tc.dash(6 * px, 5 * px))
+            drawLine(otoColor(c, m).copy(alpha = 0.8f), Offset(xx, top), Offset(xx, bottom), 1.5f * px, pathEffect = tc.dash(6 * px, 5 * px))
         }
     }
     val shade = Color.Black.copy(alpha = if (c.dark) 0.5f else 0.25f)
@@ -694,7 +771,7 @@ internal fun DrawScope.drawOto(
     val k = x(a.consonant / 1000)
     drawRect(shade, Offset(0f, top), Size(max(0f, l), h))
     drawRect(shade, Offset(r, top), Size(max(0f, size.width - r), h))
-    drawRect(otoColors.getValue(mlabeler.core.format.OtoMarker.Consonant).copy(alpha = 0.16f), Offset(l, top), Size(max(0f, k - l), h))
+    drawRect(otoColor(c, mlabeler.core.format.OtoMarker.Consonant).copy(alpha = 0.16f), Offset(l, top), Size(max(0f, k - l), h))
     // each marker named at its own height, so close markers stay readable
     val names = listOf(
         mlabeler.core.format.OtoMarker.Left to "Offset", mlabeler.core.format.OtoMarker.Overlap to "Ovl",
@@ -704,7 +781,7 @@ internal fun DrawScope.drawOto(
     val labelTop = top + 28 * px
     for ((n, pair) in names.withIndex()) {
         val (m, name) = pair
-        val col = otoColors.getValue(m)
+        val col = otoColor(c, m)
         val xx = x(a.get(m) / 1000)
         val ly = labelTop + (n % 5) * 16 * px
         drawLine(col, Offset(xx, ly + 14 * px), Offset(xx, bottom), if (m == mlabeler.core.format.OtoMarker.Preutterance) 2.5f * px else 1.5f * px)
@@ -715,8 +792,6 @@ internal fun DrawScope.drawOto(
     }
     safeText(tc, e.alias, Offset(l + 6 * px, top + 6 * px), big.copy(color = c.text))
 }
-
-internal val pitchColor = Color(0xFF39E1FF)
 
 /** Pitch (own lane or over the spectrogram) and power curves. */
 internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: TimelineCache, small: TextStyle, x: (Double) -> Float) {
@@ -731,16 +806,17 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
         val spec = ed.spectrogram
         val maxF = min(ed.app.settings.view.maxFreq.toDouble(), spec?.maxFreq ?: 8000.0)
         val melTop = Spectrogram.hzToMel(maxF)
-        val colors = listOf(Color(0xFFFF4D4D), Color(0xFFFFB020), Color(0xFF7CFF6B))
+        val colors = c.formants
         val d = 2.5f * px
         val i0 = max(0, (v0 / fm.hop).toInt() - 1)
         for ((k, track) in fm.f.withIndex()) {
+            val col = colors.getOrNull(k) ?: Themes.modernDark.formants.getOrElse(k) { c.text }
             val i1 = min(track.size - 1, (v1 / fm.hop).toInt() + 1)
             for (i in i0..i1) {
                 val f = track[i]
                 if (f.isNaN() || f > maxF) continue
                 val yy = (g.specBottom - Spectrogram.hzToMel(f.toDouble()) / melTop * (g.specBottom - g.specTop)).toFloat()
-                drawRect(colors[k], Offset(x(i * fm.hop) - d / 2, yy - d / 2), Size(d, d))
+                drawRect(col, Offset(x(i * fm.hop) - d / 2, yy - d / 2), Size(d, d))
             }
         }
     }
@@ -764,7 +840,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                 val row = ((bottom - top) / (hi - lo)).toFloat()
                 y = { hz -> (bottom - (mlabeler.core.dsp.Pitch.hzToMidi(hz) - lo) / (hi - lo) * (bottom - top)).toFloat() }
                 val keyW = PIANO_KEYS * px
-                drawRect(Color(0xFFE6E6EA), Offset(0f, top), Size(keyW, bottom - top))
+                drawRect(c.pianoWhite, Offset(0f, top), Size(keyW, bottom - top))
                 clipRect(0f, top, w, bottom) {
                 for (m in kotlin.math.floor(lo).toInt()..kotlin.math.ceil(hi).toInt()) {
                     val yc = (bottom - (m - lo) / (hi - lo) * (bottom - top)).toFloat()
@@ -773,8 +849,8 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                     val octave = m % 12 == 0
                     if (octave || row >= 5 * px) drawLine(c.text.copy(alpha = if (octave) 0.16f else 0.04f), Offset(keyW, yc + row / 2), Offset(w, yc + row / 2), px)
                     // the keys: black ones shorter, a thin line between white ones
-                    if (black && row >= 2 * px) drawRect(Color(0xFF26262C), Offset(0f, yc - row / 2), Size(keyW * 0.62f, row))
-                    else if (row >= 3 * px && (m % 12 == 4 || m % 12 == 11)) drawLine(Color(0xFF9A9AA2), Offset(0f, yc - row / 2), Offset(keyW, yc - row / 2), px)
+                    if (black && row >= 2 * px) drawRect(c.pianoBlack, Offset(0f, yc - row / 2), Size(keyW * 0.62f, row))
+                    else if (row >= 3 * px && (m % 12 == 4 || m % 12 == 11)) drawLine(c.pianoLine, Offset(0f, yc - row / 2), Offset(keyW, yc - row / 2), px)
                     if (octave && row * 3 >= 11 * px) safeText(tc, "C${m / 12 - 1}", Offset(keyW + 3 * px, yc - 7 * px), small)
                 }
                 }
@@ -805,8 +881,9 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                 if (pen) path.lineTo(xx, yy) else path.moveTo(xx, yy)
                 pen = true
             }
-            if (over) drawPath(path, Color.Black.copy(alpha = 0.6f), style = Stroke(3.5f * px))
-            drawPath(path, pitchColor, style = Stroke(1.8f * px))
+            // a halo of the lane's own background keeps the curve readable over the spectrogram
+            if (over) drawPath(path, c.laneBg.copy(alpha = 0.6f), style = Stroke(3.5f * px))
+            drawPath(path, c.pitch, style = Stroke(1.8f * px))
             // the hand-drawn parts stand out; the analysed curve under them stays visible, faint
             val edits = ed.f0Edits
             val analysed = ed.pitch
@@ -823,7 +900,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                     if (f > 0f) { val yy = y(f.toDouble()).coerceIn(top, bottom); if (penU) under.lineTo(xx, yy) else under.moveTo(xx, yy); penU = true } else penU = false
                     if (e > 0f) { val yy = y(e.toDouble()).coerceIn(top, bottom); if (penD) drawn.lineTo(xx, yy) else drawn.moveTo(xx, yy); penD = true } else penD = false
                 }
-                drawPath(under, pitchColor.copy(alpha = 0.35f), style = Stroke(px, pathEffect = tc.dash(3 * px, 3 * px)))
+                drawPath(under, c.pitch.copy(alpha = 0.35f), style = Stroke(px, pathEffect = tc.dash(3 * px, 3 * px)))
                 drawPath(drawn, c.accent, style = Stroke(2.4f * px))
             }
             // notes as bars at their pitch, so they can be checked against the curve
@@ -837,7 +914,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                     val yy = y(440.0 * kotlin.math.exp((m - 69) / 12.0 * kotlin.math.ln(2.0)))
                     if (yy < top || yy > bottom) continue
                     val isSel = selNote != null && selNote.tier == noteK && selNote.index == ni
-                    val col = if (isSel) c.boundSelected else Color(0xFFFFFFFF)
+                    val col = if (isSel) c.boundSelected else c.note
                     // in the piano roll a note is one semitone high
                     val bh = if (over) 6 * px else max(6 * px, ((bottom - top) / (ed.pitchHi - ed.pitchLo)).toFloat() - 2 * px)
                     drawRoundRect(col.copy(alpha = if (isSel) 0.9f else 0.5f), Offset(x(n.start), yy - bh / 2), Size(x(n.end) - x(n.start), bh),
@@ -905,6 +982,13 @@ internal fun DrawScope.drawReferences(
         val deltas = cmp.deltas
         val mism = cmp.mismatch
         clipRect(0f, top, w, bottom) {
+            // the name in the top left corner, the labels below it when there is room (as on the edited tiers)
+            val label = ed.references[ri].name + " · " + ref.name
+            val lay = tc.text(label, style.copy(fontSize = 10.sp, color = c.muted), single = false)
+            val band = lay.size.height + 2 * px
+            val roomy = g.tierH >= band + tc.text("Ag", refStyle).size.height + 2 * px
+            val labelTop = if (roomy) top + band else top
+            var firstText = Float.POSITIVE_INFINITY
             val first = ref.indexAt(ed.viewStart).let { if (it < 0) 0 else it }
             for (i in first until ref.size) {
                 if (ref.startOf(i) > tEnd) break
@@ -917,7 +1001,9 @@ internal fun DrawScope.drawReferences(
                 if (t.isNotEmpty() && vb - va > 8 * px) {
                     val layout = tc.text(t, refStyle)
                     val shown = min(layout.size.width, (vb - va - 6 * px).toInt().coerceIn(1, 100_000))
-                    drawTextCut(layout, va + (vb - va - shown) / 2, top + (g.tierH - layout.size.height) / 2 - 2 * px, shown)
+                    val lx = va + (vb - va - shown) / 2
+                    if (lx < firstText) firstText = lx
+                    drawTextCut(layout, lx, labelTop + (bottom - labelTop - layout.size.height) / 2 - 2 * px, shown)
                 }
             }
             var lastX = Float.NEGATIVE_INFINITY
@@ -935,10 +1021,11 @@ internal fun DrawScope.drawReferences(
                 }
                 drawLine(col, Offset(x(t), top), Offset(x(t), bottom), 1.5f * px)
             }
-            val label = ed.references[ri].name + " · " + ref.name
-            val lay = tc.text(label, style.copy(fontSize = 10.sp, color = c.muted), single = false)
-            drawRect(c.bg.copy(alpha = 0.85f), Offset(4 * px, bottom - lay.size.height - 3 * px), Size(lay.size.width + 6 * px, lay.size.height + 2 * px))
-            drawText(lay, topLeft = Offset(7 * px, bottom - lay.size.height - 2 * px))
+            val nameW = lay.size.width + 6f * px
+            if (roomy || firstText > 4 * px + nameW + 2 * px) {
+                drawRect(c.bg.copy(alpha = 0.85f), Offset(4 * px, top + px), Size(nameW, lay.size.height + px.toFloat()))
+                drawText(lay, topLeft = Offset(7 * px, top + px))
+            }
         }
     }
 }

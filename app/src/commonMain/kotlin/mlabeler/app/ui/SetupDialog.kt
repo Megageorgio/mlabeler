@@ -78,8 +78,7 @@ fun SetupDialog(app: AppState) {
                 for ((code, name) in Lang.available) Chip(name, Lang.current == code) { app.update { it.copy(language = code) } }
             }
             SetupItem(SetupTitles.theme(), SetupTitles.themeHint()) {
-                val names = mapOf("modern-dark" to S.themeModernDark(), "modern-light" to S.themeModernLight(), "retro" to S.themeRetro(),
-                    "retro-fairy" to S.themeFairy(), "contrast" to S.themeContrast(), "mintaka" to S.themeMintaka())
+                val names = builtInThemeNames()
                 for (t in mlabeler.app.theme.Themes.builtIn) ThemeSwatch(t, names[t.id] ?: t.id, s.theme == t.id) { app.update { it.copy(theme = t.id) } }
             }
             SetupItem(SetupTitles.size(), SetupTitles.sizeHint()) {
