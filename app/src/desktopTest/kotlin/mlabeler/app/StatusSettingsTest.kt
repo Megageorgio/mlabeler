@@ -10,11 +10,9 @@ class StatusSettingsTest {
     private fun read(json: String) = Workspace.json.decodeFromString(AppSettings.serializer(), json)
     private fun write(s: AppSettings) = Workspace.json.encodeToString(AppSettings.serializer(), s)
 
-    @Test fun theDefaultsShowSelectionDoneProblemsAndScale() {
+    @Test fun theDefaultsShowPositionSelectionDoneProblemsAndScale() {
         val st = StatusSettings()
-        assertEquals(listOf("phoneme", "range"), st.left)
-        // the time under the cursor is on the toolbar; still in the list to turn on
-        assertTrue("cursor" in mlabeler.app.ui.StatusItems.all)
+        assertEquals(listOf("cursor", "phoneme", "range"), st.left)
         assertEquals(listOf("work", "done", "problems", "zoom"), st.right)
         // the work timers are no default, but still in the list to turn on
         for (id in listOf("session", "worktime")) {

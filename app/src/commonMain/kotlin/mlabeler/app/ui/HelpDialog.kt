@@ -351,12 +351,6 @@ object HelpGuide {
     /** Set when the first folder opens; the guide shows once, then F1 opens the whole help. */
     var firstOpen by mutableStateOf(false)
 
-    /**
-     * Whether the editor is the compact one (a phone held upright: the tools in a row at the bottom), set by the
-     * editor screen from its width. A tablet or a phone held sideways has the top bar instead, and no bottom row.
-     */
-    var compact by mutableStateOf(true)
-
     private val title = L("Five things to start with", "Пять вещей для начала")
     private val drag = L("Drag a boundary to move it; {0} and {1} move the selected one a little.",
         "Перетащите границу, чтобы сдвинуть её; {0} и {1} немного сдвигают выбранную.")
@@ -373,13 +367,6 @@ object HelpGuide {
         "Кнопки внизу: воспроизвести, немного сдвинуть выбранную границу, разрезать, убрать, назвать и отметить готовым.")
     private val touchFiles = L("The folder button at the top opens the list of files; ☰ has every other command.",
         "Кнопка с папкой сверху открывает список файлов; в ☰ — все остальные команды.")
-    // a wide screen by touch: the top bar, with its "⋯ More" for what does not fit; the files in the side panel
-    private val wideButtons = L("The buttons at the top play, split, remove, merge and rename; those that do not fit are under ⋯ More.",
-        "Кнопки сверху: воспроизвести, разрезать, убрать, склеить, переименовать; что не поместилось — под «⋯ Ещё».")
-    private val wideFiles = L("The panel button at the top left shows the list of files; ☰ has every other command.",
-        "Кнопка панели слева сверху показывает список файлов; в ☰ — все остальные команды.")
-    private val wideSave = L("Undo at the top undoes any change; labels are saved when another file is opened.",
-        "«Отменить» сверху отменяет любое изменение; разметка сохраняется при переходе к другому файлу.")
     private val touchSave = L("The arrow at the top undoes any change; labels are saved when another file is opened.", "Стрелка сверху отменяет любое изменение; разметка сохраняется при переходе к другому файлу.")
     private val more = L("All of the help ({0}) and every command ({1}) are always at hand.", "Вся справка ({0}) и все команды ({1}) всегда под рукой.")
     private val allHelp = L("All of the help", "Вся справка")
@@ -407,14 +394,9 @@ object HelpGuide {
         return place + ": " + byAction.entries.joinToString(" · ") { (action, names) -> names.joinToString(" " + andT() + " ") + " — " + actionName(action) }
     }
 
-    /**
-     * The five lines: for a mouse, what its clicks are set to do; for touch, the gestures and where the buttons are
-     * (a row at the bottom in the [compact] editor, the top bar otherwise).
-     */
-    fun lines(mouse: mlabeler.app.state.MouseSettings, touch: Boolean, compact: Boolean = true): List<String> = if (touch && compact) listOf(
+    /** The five lines: for a mouse, what its clicks are set to do; for touch, the gestures. */
+    fun lines(mouse: mlabeler.app.state.MouseSettings, touch: Boolean): List<String> = if (touch) listOf(
         touchMove(), touchTap(), touchButtons(), touchFiles(), touchSave(),
-    ) else if (touch) listOf(
-        touchMove(), touchTap(), wideButtons(), wideFiles(), wideSave(),
     ) else listOf(
         gestures(MouseTitles.onLabels(), MouseTitles.click() to mouse.tierClick, MouseTitles.double() to mouse.tierDouble),
         gestures(MouseTitles.onAudio(), MouseTitles.click() to mouse.audioClick, MouseTitles.right() to mouse.audioRight),
@@ -435,7 +417,7 @@ object HelpGuide {
                     IconBtn(Icons.close, S.close()) { close() }
                 }
                 Column(Modifier.padding(top = 10.dp)) {
-                    for ((i, l) in lines(app.settings.mouse, Platform.isMobile, compact).withIndex()) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                    for ((i, l) in lines(app.settings.mouse, Platform.isMobile).withIndex()) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                         Text("${i + 1}", color = c.accent, fontSize = 13.sp, modifier = Modifier.width(20.dp))
                         Text(l, color = c.text, fontSize = 13.sp, lineHeight = 20.sp)
                     }

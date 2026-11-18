@@ -47,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -60,8 +59,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -81,25 +78,11 @@ enum class WidthClass { Compact, Medium, Expanded }
 
 /**
  * Where the editor's room went, for the layout tests (UX spec C5): the size of the timeline and the scroll of the
- * toolbar (a max value above 0 means its buttons don't fit; groups put into its overflow menu). Plain fields written after layout; nothing observes them.
+ * toolbar (a max value above 0 means its buttons don't fit). Plain fields written after layout; nothing observes them.
  */
 internal object EditorProbe {
     var timeline: androidx.compose.ui.unit.IntSize = androidx.compose.ui.unit.IntSize.Zero
     var toolbar: androidx.compose.foundation.ScrollState? = null
-    /** Toolbar groups that gave way into the overflow menu at the last layout. */
-    var collapsed: Int = 0
-    /** While on (tests only), [bar] keeps where each control of the top bar is, in window pixels. */
-    var recordBar: Boolean = false
-    /** Bounds of the top bar's controls by id: the ones placed now (a group that gave way is taken out). */
-    val bar = mutableMapOf<String, androidx.compose.ui.geometry.Rect>()
-}
-
-/** Puts this control of the top bar into [EditorProbe.bar] while the probe records (and out when it goes); nothing otherwise. */
-internal fun Modifier.barProbe(id: String): Modifier = if (!EditorProbe.recordBar) this else composed {
-    androidx.compose.runtime.DisposableEffect(id) { onDispose { EditorProbe.bar.remove(id) } }
-    onGloballyPositioned {
-        EditorProbe.bar[id] = androidx.compose.ui.geometry.Rect(it.positionInRoot(), androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
-    }
 }
 
 fun widthClass(width: Dp) = when {
@@ -168,8 +151,6 @@ fun EditorScreen(app: AppState, ed: EditorState) {
             }
     ) {
         val wc = widthClass(maxWidth)
-        // the guide of the first open says where the buttons are: at the bottom only in the compact editor
-        androidx.compose.runtime.SideEffect { HelpGuide.compact = wc == WidthClass.Compact }
         when (wc) {
             WidthClass.Compact -> CompactEditor(app, ed)
             else -> WideEditor(app, ed, wc)
@@ -226,11 +207,7 @@ private fun WideEditor(app: AppState, ed: EditorState, wc: WidthClass) {
                         VSplitter(!app.settings.layout.locked) { d -> app.update { it.copy(layout = it.layout.copy(filesWidth = (it.layout.filesWidth + d).coerceIn(180f, 520f))) } }
                     }
                 }
-                // where the canvas is, for the playback controls over its middle (read while laying out the bar)
-                Box(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { lc ->
-                    val x = lc.positionInRoot().x
-                    CanvasBounds.left = x; CanvasBounds.right = x + lc.size.width
-                }) {
+                Box(Modifier.weight(1f).fillMaxHeight()) {
                     EditorBody(app, ed)
                 }
                 androidx.compose.animation.AnimatedVisibility(right.isNotEmpty(), enter = enter(false), exit = exit(false)) {
@@ -290,8 +267,56 @@ private fun EditorBody(app: AppState, ed: EditorState) {
 
 @Composable
 private fun TopBar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetails: Boolean, toggleOverlay: () -> Unit) {
-    // one continuous bar in three zones (Toolbar.kt)
-    TopToolbar(app, ed, wc, overlayDetails, toggleOverlay)
+    val c = T.c
+    val s = app.settings
+    val item = ed.item
+    // left: files and the title; middle: tools, scrolling when they do not fit; right: always visible.
+    // Small buttons (the default on computers) need no more height than the two lines of the title.
+    val barH = when {
+        s.toolbar.big -> if (Platform.isMobile) 44.dp else 46.dp
+        else -> if (Platform.isMobile) 44.dp else 40.dp
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = barH).background(c.panel).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // folds the left side away; only there when some panel lives on the left
+        if (s.layout.panelsOn("left").isNotEmpty()) IconBtn(Icons.panelLeft, Commands.leftSide.title(), active = s.layout.sideVisible("left")) { Commands.leftSide.run(ed, app) }
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.widthIn(min = 60.dp, max = 260.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    item?.let { Paths.name(it.audioPath) } ?: Paths.name(ed.workspace.root),
+                    color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                if (ed.dirty) Text(" •", color = c.accent, fontSize = 14.sp)
+            }
+            // folder name and what is labelled there; a click opens the folder settings
+            Text(
+                Paths.name(ed.workspace.root) + "  ·  " + kindTitle(ed.mode),
+                color = c.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { app.showWorkspace = true },
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        val toolsScroll = rememberScrollState()
+        androidx.compose.runtime.SideEffect { EditorProbe.toolbar = toolsScroll }
+        ScrollRow(Modifier.weight(1f).padding(vertical = 1.dp), toolsScroll, horizontalArrangement = Arrangement.End) {
+            ToolbarGroupsRow(app, ed)
+        }
+        Sep()
+        if (wc == WidthClass.Expanded) {
+            EnvironmentButton(app)
+            Spacer(Modifier.width(4.dp))
+        }
+        IconBtn(Icons.settings, S.settings(), Commands.settings.keyLabel) { app.showSettings = true }
+        if (!s.menuBar || Platform.isMobile) MenuButton(app, ed)
+        if (wc == WidthClass.Medium) {
+            IconBtn(Icons.panelRight, S.toggleInspector(), active = overlayDetails) { toggleOverlay() }
+        } else {
+            if (s.layout.panelsOn("right").isNotEmpty()) IconBtn(Icons.panelRight, Commands.rightSide.title(), active = s.layout.sideVisible("right")) { Commands.rightSide.run(ed, app) }
+        }
+    }
 }
 
 @Composable

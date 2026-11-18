@@ -30,29 +30,6 @@ class HelpGuideTest {
         assertTrue(lines.none { "Ctrl" in it }, lines.toString())
     }
 
-    /**
-     * A tablet or a phone held sideways has the top bar and no row of buttons at the bottom: the guide on the
-     * emulator (731 dp wide) said "the buttons at the bottom" while there were none.
-     */
-    @Test fun touchOnAWideScreenPointsAtTheTopBar() {
-        // the words below are English: another test may have left the language on
-        val was = mlabeler.app.i18n.Lang.current
-        mlabeler.app.i18n.Lang.current = "en"
-        try { wideScreenLines() } finally { mlabeler.app.i18n.Lang.current = was }
-    }
-
-    private fun wideScreenLines() {
-        val phone = HelpGuide.lines(MouseSettings(), touch = true, compact = true)
-        val wide = HelpGuide.lines(MouseSettings(), touch = true, compact = false)
-        assertEquals(5, wide.size)
-        assertTrue(wide.none { it.isBlank() || "Ctrl" in it }, wide.toString())
-        assertTrue(phone.any { "bottom" in it }, "the compact editor keeps its tools at the bottom: $phone")
-        assertTrue(wide.none { "bottom" in it }, "no bottom row on a wide screen: $wide")
-        assertTrue(wide.any { "More" in it } && wide.any { "panel" in it }, wide.toString())
-        assertEquals(phone.take(2), wide.take(2), "the gestures are the same")
-        assertEquals(HelpGuide.lines(MouseSettings(), touch = false), HelpGuide.lines(MouseSettings(), touch = false, compact = false), "a mouse has no such lines")
-    }
-
     @Test fun gesturesSetToTheSameActionShareOnePhrase() {
         // the mouse defaults before UX B1: a click and a double click on a label both rename
         val same = HelpGuide.lines(MouseSettings(tierClick = MouseActions.RENAME, tierDouble = MouseActions.RENAME), touch = false)[0]
