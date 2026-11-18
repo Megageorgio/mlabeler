@@ -78,14 +78,10 @@ object ToolLabels {
 
     fun group(id: String): L = when (id) {
         ToolbarGroups.FILES -> L("Files", "Файлы")
-        ToolbarGroups.SAVE -> L("Save", "Сохранение")
         ToolbarGroups.HISTORY -> L("Undo and redo", "Отмена и возврат")
         ToolbarGroups.PLAY -> L("Playback", "Воспроизведение")
-        ToolbarGroups.LOOP -> L("Loop and speed", "Повтор и скорость")
         ToolbarGroups.EDIT -> L("Editing", "Правка")
-        ToolbarGroups.EDIT_MORE -> L("Merging and names", "Склейка и названия")
         ToolbarGroups.MODES -> L("Editing modes", "Режимы правки")
-        ToolbarGroups.SOUND -> L("Sound editing", "Правка звука")
         ToolbarGroups.VIEW -> L("View", "Вид")
         ToolbarGroups.ZOOM -> L("Zoom", "Масштаб")
         ToolbarGroups.AUTO -> L("Automatic", "Автоматика")
@@ -172,92 +168,73 @@ fun ToolbarGroupsRow(app: AppState, ed: EditorState) {
         ToolBtn(icon, label(), hint, cmd?.keyLabel ?: "", enabled, active, lab, big, onClick)
     }
 
-    // a group split off another in UX C5 shares its frame when they stand next to each other, as before the split
-    val runs = buildList<MutableList<String>> {
-        for (g in tb.groups) {
-            if (!groupShown(g, ed)) continue
-            val prev = lastOrNull()?.last()
-            if (prev != null && ToolbarGroups.splitFrom[prev] == g) last().add(g) else add(mutableListOf(g))
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(if (big) 6.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (tb.scaleButton ?: Platform.isMobile) Group { ScaleTool(app, s.scale, lab, big) }
-        for (run in runs) Group { for (g in run) when (g) {
-            ToolbarGroups.FILES -> {
+        for (g in tb.groups) when (g) {
+            ToolbarGroups.FILES -> Group {
                 B(Icons.prevFile, ToolLabels.prev, Commands.prevFile)
                 B(Icons.nextFile, ToolLabels.next, Commands.nextFile)
+                B(Icons.save, ToolLabels.save, Commands.save, enabled = ed.dirty || ed.item?.labelPath == null)
             }
-            ToolbarGroups.SAVE -> B(Icons.save, ToolLabels.save, Commands.save, enabled = ed.dirty || ed.item?.labelPath == null)
-            ToolbarGroups.HISTORY -> {
+            ToolbarGroups.HISTORY -> Group {
                 B(Icons.undo, ToolLabels.undo, Commands.undo)
                 B(Icons.redo, ToolLabels.redo, Commands.redo)
             }
-            ToolbarGroups.PLAY -> B(if (ed.playing) Icons.stop else Icons.play, if (ed.playing) ToolLabels.stop else ToolLabels.play, Commands.togglePlay,
-                hint = if (ed.playing) S.stop() else S.play())
-            ToolbarGroups.LOOP -> {
+            ToolbarGroups.PLAY -> Group {
+                B(if (ed.playing) Icons.stop else Icons.play, if (ed.playing) ToolLabels.stop else ToolLabels.play, Commands.togglePlay,
+                    hint = if (ed.playing) S.stop() else S.play())
                 B(Icons.loop, ToolLabels.loop, Commands.loop, active = s.edit.loop)
                 SpeedTool(ed, s.edit.speed, lab, big)
             }
-            // together the two keep the order they had in one group: remove comes last
-            ToolbarGroups.EDIT -> if (ed.mode == Mode.Oto) {
-                B(Icons.plus, ToolLabels.add, Commands.otoAdd)
-                if (ToolbarGroups.EDIT_MORE in run) B(Icons.merge, ToolLabels.duplicate, Commands.otoDuplicate, enabled = ed.oto.current() != null)
-                B(Icons.trash, ToolLabels.delete, Commands.otoDelete, enabled = ed.oto.current() != null)
-            } else {
-                B(Icons.split, ToolLabels.split, Commands.split)
-                if (ToolbarGroups.EDIT_MORE in run) {
+            ToolbarGroups.EDIT -> Group {
+                if (ed.mode == Mode.Oto) {
+                    B(Icons.plus, ToolLabels.add, Commands.otoAdd)
+                    B(Icons.merge, ToolLabels.duplicate, Commands.otoDuplicate, enabled = ed.oto.current() != null)
+                    B(Icons.trash, ToolLabels.delete, Commands.otoDelete, enabled = ed.oto.current() != null)
+                } else {
+                    B(Icons.split, ToolLabels.split, Commands.split)
                     B(Icons.merge, ToolLabels.merge, Commands.merge)
                     B(Icons.edit, ToolLabels.rename, Commands.rename)
-                }
-                B(Icons.trash, ToolLabels.delete, Commands.delete)
-            }
-            ToolbarGroups.EDIT_MORE -> if (ToolbarGroups.EDIT !in run) {
-                if (ed.mode == Mode.Oto) B(Icons.merge, ToolLabels.duplicate, Commands.otoDuplicate, enabled = ed.oto.current() != null)
-                else {
-                    B(Icons.merge, ToolLabels.merge, Commands.merge)
-                    B(Icons.edit, ToolLabels.rename, Commands.rename)
+                    B(Icons.trash, ToolLabels.delete, Commands.delete)
                 }
             }
-            ToolbarGroups.MODES -> if (ed.mode == Mode.Oto) {
-                B(Icons.link, ToolLabels.lock, Commands.otoLock, active = s.edit.otoLockedDrag)
-            } else {
-                B(Icons.ripple, ToolLabels.ripple, Commands.ripple, hint = S.ripple() + " — " + S.rippleHint(), active = s.edit.ripple)
-                B(Icons.link, ToolLabels.linked, Commands.linked, hint = S.linked() + " — " + S.linkedHint(), active = s.edit.linked)
+            ToolbarGroups.MODES -> Group {
+                if (ed.mode == Mode.Oto) {
+                    B(Icons.link, ToolLabels.lock, Commands.otoLock, active = s.edit.otoLockedDrag)
+                } else {
+                    B(Icons.ripple, ToolLabels.ripple, Commands.ripple, hint = S.ripple() + " — " + S.rippleHint(), active = s.edit.ripple)
+                    B(Icons.link, ToolLabels.linked, Commands.linked, hint = S.linked() + " — " + S.linkedHint(), active = s.edit.linked)
+                    B(Icons.soundEdit, ToolLabels.sound, Commands.soundMode, active = ed.soundMode)
+                }
             }
-            ToolbarGroups.SOUND -> B(Icons.soundEdit, ToolLabels.sound, Commands.soundMode, active = ed.soundMode)
-            ToolbarGroups.AUTO -> if (ed.mode == Mode.Oto) B(Icons.magic, ToolLabels.autoOto, Commands.autoOto)
+            ToolbarGroups.AUTO -> if (ed.mode == Mode.Oto || mlabeler.app.AppInfo.TOOLKIT_ENABLED) Group {
+                if (ed.mode == Mode.Oto) B(Icons.magic, ToolLabels.autoOto, Commands.autoOto)
                 else B(Icons.magic, ToolLabels.autolabel, Commands.autolabel)
-            ToolbarGroups.QUICK -> {
+            }
+            ToolbarGroups.QUICK -> if (ed.mode != Mode.Oto) Group {
                 B(Icons.bolt, ToolLabels.quick, Commands.quickLabel, hint = Commands.quickLabel.title() + " — " + quickHint())
                 QuickLanguageTool(app, lab, big)
             }
-            ToolbarGroups.MARKS -> {
+            ToolbarGroups.MARKS -> Group {
                 val marks = if (ed.mode == Mode.Oto) ed.oto.current()?.let { ed.oto.marks(it) } else ed.item?.let { ed.marks(it) }
                 B(Icons.check, ToolLabels.done, Commands.done, active = marks?.done == true)
                 B(if (marks?.star == true) Icons.starOn else Icons.starOff, ToolLabels.star, Commands.star, active = marks?.star == true)
             }
-            ToolbarGroups.VIEW -> {
+            ToolbarGroups.VIEW -> Group {
                 B(Icons.layers, ToolLabels.overlay, Commands.overlay, active = s.layout.overlay)
                 B(Icons.tag, ToolLabels.pitch, Commands.pitchLane, active = s.layout.showPitch)
             }
-            ToolbarGroups.ZOOM -> {
+            ToolbarGroups.ZOOM -> Group {
                 B(Icons.zoomOut, ToolLabels.zoomOut, Commands.zoomOut)
                 B(Icons.zoomIn, ToolLabels.zoomIn, Commands.zoomIn)
                 B(Icons.fit, ToolLabels.fit, Commands.zoomFit)
             }
-            ToolbarGroups.EXTRAS -> {
+            ToolbarGroups.EXTRAS -> Group {
                 B(Icons.plugin, ToolLabels.plugins, Commands.plugins)
                 B(Icons.command, ToolLabels.commands, Commands.palette)
             }
-        } }
+        }
     }
-}
-
-/** Groups with nothing to show in this mode or build are left out (their frame too). */
-private fun groupShown(g: String, ed: EditorState): Boolean = when (g) {
-    ToolbarGroups.AUTO -> ed.mode == Mode.Oto || mlabeler.app.AppInfo.TOOLKIT_ENABLED
-    ToolbarGroups.QUICK, ToolbarGroups.SOUND -> ed.mode != Mode.Oto
-    else -> g in ToolbarGroups.all
 }
 
 private val scaleLabel = L("Size", "Размер")

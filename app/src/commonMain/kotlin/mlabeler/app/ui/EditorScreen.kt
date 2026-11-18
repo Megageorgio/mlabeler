@@ -270,14 +270,9 @@ private fun TopBar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetail
     val c = T.c
     val s = app.settings
     val item = ed.item
-    // left: files and the title; middle: tools, scrolling when they do not fit; right: always visible.
-    // Small buttons (the default on computers) need no more height than the two lines of the title.
-    val barH = when {
-        s.toolbar.big -> if (Platform.isMobile) 44.dp else 46.dp
-        else -> if (Platform.isMobile) 44.dp else 40.dp
-    }
+    // left: files and the title; middle: tools, scrolling when they do not fit; right: always visible
     Row(
-        Modifier.fillMaxWidth().heightIn(min = barH).background(c.panel).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (Platform.isMobile) 44.dp else 46.dp).background(c.panel).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // folds the left side away; only there when some panel lives on the left
