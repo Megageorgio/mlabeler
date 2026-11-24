@@ -98,6 +98,15 @@ internal class TimelineHarness private constructor(
         release(p, b)
     }
 
+    suspend fun wheel(p: Offset, delta: Offset, modifiers: androidx.compose.ui.input.pointer.PointerKeyboardModifiers = androidx.compose.ui.input.pointer.PointerKeyboardModifiers()) {
+        time += 100
+        withContext(Dispatchers.Main) {
+            scene.sendPointerEvent(PointerEventType.Scroll, p, scrollDelta = delta, timeMillis = time,
+                type = PointerType.Mouse, keyboardModifiers = modifiers)
+        }
+        render()
+    }
+
     suspend fun doubleClick(p: Offset) {
         click(p)
         time += 60

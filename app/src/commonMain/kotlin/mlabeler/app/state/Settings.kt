@@ -184,6 +184,8 @@ data class MouseSettings(
     val audioAlt: String = MouseActions.DESELECT,
     /** The mouse wheel: "scroll" through time, or "phonemes" (selects the next/previous phoneme; Shift+wheel scrolls). */
     val wheel: String = "scroll",
+    /** Reverse vertical wheel navigation on the timeline, but not zoom or horizontal scrolling. */
+    val invertWheel: Boolean = false,
 )
 
 object MouseActions {

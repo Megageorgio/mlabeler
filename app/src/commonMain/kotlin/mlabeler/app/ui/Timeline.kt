@@ -648,6 +648,8 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                 PointerEventType.Scroll -> {
                                     val d = e.wheelSteps(ch.scrollDelta)
                                     val mods = e.keyboardModifiers
+                                    val mouse = ed.app.settings.mouse
+                                    val wheelY = if (mouse.invertWheel) -d.y else d.y
                                     val gw = geom(this.size, density, layoutState.value, ed.laneTiers())
                                     if (mods.isAltPressed && gw.waveBottom > gw.waveTop && ch.position.y in gw.waveTop..gw.waveBottom) {
                                         // the waveform: Alt+wheel zooms it vertically
@@ -660,15 +662,15 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                     } else if (mods.isCtrlPressed || mods.isMetaPressed) {
                                         val anchor = ed.viewStart + ch.position.x / ed.pixelsPerSecond
                                         ed.zoom(1.15.pow(-d.y.toDouble()), anchor)
-                                    } else if (ed.app.settings.mouse.wheel == "phonemes" && !mods.isShiftPressed && ed.mode == Mode.Labels && abs(d.y) >= abs(d.x)) {
+                                    } else if (mouse.wheel == "phonemes" && !mods.isShiftPressed && ed.mode == Mode.Labels && abs(d.y) >= abs(d.x)) {
                                         // the wheel walks through the phonemes (Shift+wheel still scrolls)
                                         val now = ch.uptimeMillis
                                         if (now - lastWheelStep.value > 60 && d.y != 0f) {
                                             lastWheelStep.value = now
-                                            ed.stepInterval(if (d.y > 0) 1 else -1)
+                                            ed.stepInterval(if (wheelY > 0) 1 else -1)
                                         }
                                     } else {
-                                        val dx = if (abs(d.x) > abs(d.y)) d.x else d.y
+                                        val dx = if (abs(d.x) > abs(d.y)) d.x else wheelY
                                         ed.scrollBy(dx * 60.0 * density)
                                     }
                                     ch.consume()

@@ -118,7 +118,7 @@ private object CheckTitles {
 
 private val tipsAtStartT = mlabeler.app.i18n.L("Tip of the day at start", "Совет дня при запуске")
 private val titleBarMenuT = mlabeler.app.i18n.L("Menus in the window title", "Меню в заголовке окна")
-private val restartT = mlabeler.app.i18n.L("Takes effect after restarting mLabeler", "Вступит в силу после перезапуска mLabeler")
+internal val restartT = mlabeler.app.i18n.L("Takes effect after restarting mLabeler", "Вступит в силу после перезапуска mLabeler")
 private val minimapT = mlabeler.app.i18n.L("Map of the whole recording instead of the scroll bar", "Карта всей записи вместо полосы прокрутки")
 private val phonemeColorsT = mlabeler.app.i18n.L("Phonemes tinted by kind (vowels, consonants, pauses)", "Подсветка фонем по типу (гласные, согласные, паузы)")
 private val animationsT = mlabeler.app.i18n.L("Animations", "Анимации")
@@ -1029,6 +1029,7 @@ object MouseTitles {
     val tool = L("Clicks", "Щелчки")
     val click = L("Click", "Щелчок")
     val wheel = L("Mouse wheel", "Колесо мыши")
+    val invertWheel = L("Invert wheel direction on the timeline", "Инвертировать направление колеса на таймлайне")
     val wheelScroll = L("Scrolls through time (Ctrl+wheel zooms)", "Прокручивает по времени (Ctrl+колесо — масштаб)")
     val wheelPhonemes = L("Steps through phonemes, Space plays the chosen one (Shift+wheel scrolls)",
         "Переходит по фонемам, пробел воспроизводит выбранную (Shift+колесо — прокрутка)")
@@ -1094,6 +1095,7 @@ private fun MousePage(app: AppState) {
             Chip(MouseTitles.wheelScroll(), m.wheel != "phonemes") { set { it.copy(wheel = "scroll") } }
             Chip(MouseTitles.wheelPhonemes(), m.wheel == "phonemes") { set { it.copy(wheel = "phonemes") } }
         }
+        SwitchRow(MouseTitles.invertWheel(), m.invertWheel) { v -> set { it.copy(invertWheel = v) } }
     }
     Fold(MouseTitles.onLabels()) {
         Text(MouseTitles.leftHint(), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
@@ -1348,6 +1350,8 @@ internal object SettingsHelp {
             h("Editing", MouseTitles.owner, "Which phoneme Delete removes and Space plays when a boundary is selected, and which part gets the name of a new boundary.",
                 "Какую фонему удаляет Delete и воспроизводит пробел при выбранной границе и какая часть получает имя новой границы."),
 
+            h("Mouse", MouseTitles.invertWheel, "Reverses vertical wheel scrolling through time and stepping through phonemes on the timeline. Zoom and horizontal scrolling stay the same.",
+                "Меняет направление прокрутки по времени и перехода по фонемам вертикальным колесом над таймлайном. Масштаб и горизонтальная прокрутка не меняются."),
             h("Mouse", MouseTitles.wheel, "What the wheel does over the picture: scroll in time, or step through phonemes.", "Что делает колесо над картинкой: прокрутка по времени или переход по фонемам."),
             h("Mouse", MouseTitles.dragThreshold, "So that a hand that wobbles does not move a boundary: below this distance a press is a click. 3 dp by default; 0 moves it at once and puts it under the pointer.",
                 "Чтобы дрогнувшая рука не сдвигала границу: на меньшем расстоянии нажатие считается щелчком. По умолчанию 3 dp; 0 — сдвиг сразу, граница встаёт под указатель."),

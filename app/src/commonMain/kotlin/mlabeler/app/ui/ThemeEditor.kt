@@ -142,6 +142,7 @@ fun ThemesPage(app: AppState) {
     }
     FontPicker(app)
     if (current != null) ThemeEditor(app, current)
+    else if (windowsTitleAvailable) WindowTitleChoices(app)
 }
 
 @Composable
@@ -206,11 +207,7 @@ private fun ThemeEditor(app: AppState, theme: CustomTheme) {
         }
         SwitchLine(boundTabT(), tokens.boundTab) { change(tokens.copy(boundTab = it)) }
     }
-    Fold(windowStyleT()) {
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((k, t) in listOf("" to winPlainT, "xp" to winXpT, "classic" to winClassicT)) Chip(t(), tokens.windowStyle == k) { change(tokens.copy(windowStyle = k)) }
-        }
-    }
+    WindowTitleChoices(app, tokens.windowStyle) { style -> change(tokens.copy(windowStyle = style)) }
     Fold(tierColorsT()) {
         ColorList(tokens.tierColors, minCount = 1) { change(tokens.copy(tierColors = it)) }
     }
@@ -263,6 +260,39 @@ private fun ThemeEditor(app: AppState, theme: CustomTheme) {
 }
 
 private val windowStyleT = L("Window title (when the menus are in it)", "Заголовок окна (когда меню в нём)")
+private val windowTitleT = L("Window title", "Заголовок окна")
+private val winNativeT = L("System", "Системный")
+private val winAppT = L("mLabeler title", "Заголовок mLabeler")
+private val winNativeHint = L("Windows draws the frame and window buttons. The menus stay inside mLabeler. Restart to switch between the system and mLabeler title.",
+    "Рамку и кнопки рисует Windows. Меню остаётся внутри mLabeler. Для смены системного заголовка на заголовок mLabeler или обратно перезапустите программу.")
+private val windowsTitleAvailable get() = Platform.name.startsWith("Windows", ignoreCase = true)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WindowTitleChoices(app: AppState, style: String? = null, onStyle: (String) -> Unit = {}) {
+    val windows = windowsTitleAvailable
+    val own = app.settings.titleBarMenu
+    fun useAppTitle(value: Boolean) {
+        if (own != value) {
+            app.update { it.copy(titleBarMenu = value) }
+            app.message(restartT())
+        }
+    }
+    Fold(if (windows) windowTitleT() else windowStyleT()) {
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (style != null) {
+                for ((id, title) in listOf("" to winPlainT, "xp" to winXpT, "classic" to winClassicT)) {
+                    Chip(title(), style == id && (!windows || own)) {
+                        if (style != id) onStyle(id)
+                        if (windows) useAppTitle(true)
+                    }
+                }
+            } else if (windows) Chip(winAppT(), own) { useAppTitle(true) }
+            if (windows) Chip(winNativeT(), !own) { useAppTitle(false) }
+        }
+        if (windows) Text(winNativeHint(), color = T.c.muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
 private val winPlainT = L("Plain", "Обычный")
 private val winXpT = L("Blue, rounded buttons", "Синий, круглые кнопки")
 private val winClassicT = L("Classic stripe", "Классическая полоса")
