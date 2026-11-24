@@ -650,7 +650,8 @@ private fun SettingsPage(app: AppState, section: Section, modifier: Modifier, fo
             Section.Editing -> { st -> st.copy(edit = dE.copy(tools = st.edit.tools, cutAskName = st.edit.cutAskName, cutPlay = st.edit.cutPlay,
                 playOnDrag = st.edit.playOnDrag, newFormat = st.edit.newFormat)) }
             Section.Mouse -> { st -> st.copy(mouse = mlabeler.app.state.MouseSettings(), edit = st.edit.copy(tools = dE.tools, cutAskName = dE.cutAskName,
-                cutPlay = dE.cutPlay, playOnDrag = dE.playOnDrag, selectAfterDrag = dE.selectAfterDrag, audioClickDeselects = dE.audioClickDeselects)) }
+                cutPlay = dE.cutPlay, playOnDrag = dE.playOnDrag, selectAfterDrag = dE.selectAfterDrag, audioClickDeselects = dE.audioClickDeselects,
+                dragThresholdDp = dE.dragThresholdDp, grabRadiusDp = dE.grabRadiusDp, labelHandle = dE.labelHandle)) }
             Section.Checks -> { st -> st.copy(checks = dC) }
             Section.Toolkit -> { st -> st.copy(toolkit = mlabeler.app.state.ToolkitSettings(lastModel = st.toolkit.lastModel,
                 lastLanguage = st.toolkit.lastLanguage, lastSegmentModel = st.toolkit.lastSegmentModel)) }
@@ -1275,8 +1276,8 @@ internal object SettingsHelp {
                 "Переход к выделению, результату поиска, месту проверки или расхождению сравнения плавно сдвигает вид (быстрее при уменьшенных анимациях)."),
             h("Interface", flashChangesT, "The intervals that changed glow in the accent colour and fade out in about a second.",
                 "Изменившиеся интервалы подсвечиваются цветом акцента и гаснут примерно за секунду."),
-            h("Interface", hoverBoundaryT, "Before you grab a boundary, the one that would move is drawn thicker. On by default.",
-                "Перед захватом границы та, что будет сдвинута, рисуется толще. По умолчанию включено."),
+            h("Interface", hoverBoundaryT, "Before you grab a boundary, the one that would move is drawn thicker. Off by default.",
+                "Перед захватом границы та, что будет сдвинута, рисуется толще. По умолчанию выключено."),
             h("Interface", tipsAtStartT, "At every start a tip about a less obvious feature or setting; Help → Tip of the day shows them any time.",
                 "При каждом запуске — совет о неочевидной функции или настройке; Справка → Совет дня показывает их в любое время."),
             h("Interface", MenuTitles.statusBar, "The line at the bottom: phoneme number, done files, scale and more; below it you choose what it shows.",
@@ -1353,16 +1354,16 @@ internal object SettingsHelp {
             h("Mouse", MouseTitles.invertWheel, "Reverses vertical wheel scrolling through time and stepping through phonemes on the timeline. Zoom and horizontal scrolling stay the same.",
                 "Меняет направление прокрутки по времени и перехода по фонемам вертикальным колесом над таймлайном. Масштаб и горизонтальная прокрутка не меняются."),
             h("Mouse", MouseTitles.wheel, "What the wheel does over the picture: scroll in time, or step through phonemes.", "Что делает колесо над картинкой: прокрутка по времени или переход по фонемам."),
-            h("Mouse", MouseTitles.dragThreshold, "So that a hand that wobbles does not move a boundary: below this distance a press is a click. 3 dp by default; 0 moves it at once and puts it under the pointer.",
-                "Чтобы дрогнувшая рука не сдвигала границу: на меньшем расстоянии нажатие считается щелчком. По умолчанию 3 dp; 0 — сдвиг сразу, граница встаёт под указатель."),
+            h("Mouse", MouseTitles.dragThreshold, "So that a hand that wobbles does not move a boundary: below this distance a press is a click. The default (0) moves it at once and puts it under the pointer.",
+                "Чтобы дрогнувшая рука не сдвигала границу: на меньшем расстоянии нажатие считается щелчком. По умолчанию 0: граница сдвигается сразу под указатель."),
             h("Mouse", MouseTitles.playIt, "After a boundary is added with the mouse, the part before it plays.", "После добавления границы мышью проигрывается часть перед ней."),
-            h("Mouse", MouseTitles.selectAfterDrag, "Off by default: a pressed or moved boundary stays selected, so , and . nudge it right away; Space plays its phoneme either way.",
-                "По умолчанию выключено: нажатая или сдвинутая граница остаётся выбранной, и , и . сразу её сдвигают; пробел в любом случае воспроизводит её фонему."),
+            h("Mouse", MouseTitles.selectAfterDrag, "On by default: pressing or moving a boundary selects its phoneme. Turn this off to keep the boundary selected for nudging with , and .",
+                "По умолчанию включено: нажатие или сдвиг границы выбирает её фонему. Выключите настройку, чтобы оставить выбранной границу и сдвигать её клавишами , и ."),
             h("Mouse", MouseTitles.audioDeselects, "A click on the audio clears the selected phoneme; Space then plays from the click.", "Щелчок по звуку снимает выбор фонемы; пробел затем воспроизводит с места щелчка."),
             h("Mouse", MouseTitles.onLabels, "What each click does on the label lanes: select, play, rename, split…", "Что делает каждый щелчок на полосах разметки: выбрать, проиграть, переименовать, разрезать…"),
             h("Mouse", MouseTitles.onAudio, "What each click does on the waveform and spectrogram.", "Что делает каждый щелчок на волне и спектрограмме."),
-            h("Mouse", MouseTitles.grabRadius, "How close to a boundary a mouse press has to be to grab it. 8 dp by default.",
-                "Насколько близко к границе надо нажать мышью, чтобы её захватить. По умолчанию 8 dp."),
+            h("Mouse", MouseTitles.grabRadius, "How close to a boundary a mouse press has to be to grab it. 6 dp by default.",
+                "Насколько близко к границе надо нажать мышью, чтобы её захватить. По умолчанию 6 dp."),
             h("Mouse", MouseTitles.labelHandle, "A press on the label text at the top of a lane, within 10 dp of a boundary, grabs the boundary.",
                 "Нажатие на подпись в верхней части полосы в пределах 10 dp от границы захватывает границу."),
 

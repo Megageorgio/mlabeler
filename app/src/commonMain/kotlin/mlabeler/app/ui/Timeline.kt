@@ -710,8 +710,8 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             }
                         }
                         fun twoFingers(ev: PointerEvent) = ev.changes.count { it.pressed } >= 2
-                        // a boundary or marker drag starts past the threshold (Settings → Mouse; 3 dp with a mouse by default,
-                        // the touch slop with a finger, 0 = at once): less than that is a click (UX spec B2)
+                        // If enabled in Mouse settings, wait for the drag threshold (touch slop for a finger).
+                        // With the default of 0, the first pointer move moves the boundary.
                         val dragSlop = ed.app.settings.edit.dragThresholdDp.let { if (it <= 0f) 0f else if (touch) viewConfiguration.touchSlop else it * density }
                         fun pastDragSlop(p: Offset) = dragSlop <= 0f || (p - down.position).getDistance() >= dragSlop
                         val downTime = timeAt(down.position.x)
@@ -938,8 +938,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             }
                         }
 
-                        // right click: what the mouse settings say (plays between the nearest boundaries by default;
-                        // in oto mode between the nearest markers, or the whole entry for any other setting)
+                        // Right click follows Mouse settings. In oto mode it plays the entry unless set to play-span.
                         if (!touch && first.buttons.isSecondaryPressed) {
                             val act = mouseFor(ed, region, Gesture.Right)
                             if (ed.mode == Mode.Oto) { if (act == MouseActions.PLAY_SPAN) ed.playSpanAt(downTime) else ed.playOtoEntry() }

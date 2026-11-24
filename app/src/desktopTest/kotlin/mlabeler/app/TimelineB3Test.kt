@@ -8,9 +8,9 @@ import mlabeler.core.edit.IntervalRef
 import mlabeler.core.model.IntervalTier
 import kotlin.test.*
 
-/** UX spec B3: a click or drag on a boundary leaves the boundary selected. Boundary b is at b × 0.3 s. */
+/** Both boundary-selection modes. Boundary b is at b × 0.3 s. */
 class TimelineB3Test {
-    @Test fun aClickOnABoundarySelectsItAndTheKeysWorkAtOnce() = timelineUi {
+    @Test fun aClickOnABoundarySelectsItAndTheKeysWorkAtOnceWhenConfigured() = timelineUi({ it.copy(edit = it.edit.copy(selectAfterDrag = false)) }) {
         val before = main { ed.doc }
         val b = bound(0, 5)
         click(onTier(0, b))
@@ -28,7 +28,7 @@ class TimelineB3Test {
         assertEquals(TimelineHarness.PHONEMES - 1, main { (ed.doc!!.tiers[0] as IntervalTier).size })
     }
 
-    @Test fun afterADragTheBoundaryStaysSelected() = timelineUi {
+    @Test fun afterADragTheBoundaryStaysSelectedWhenConfigured() = timelineUi({ it.copy(edit = it.edit.copy(selectAfterDrag = false)) }) {
         val b = bound(0, 3)
         drag(onTier(0, b), onTier(0, b).copy(x = x(b) + 20f))
         assertEquals(Selection.Bound(BoundRef(0, 3)), main { ed.selection })
@@ -36,7 +36,7 @@ class TimelineB3Test {
         assertEquals(b + 20 / PPS - main { app.settings.edit.nudgeMs } / 1000.0, bound(0, 3), 1e-6)
     }
 
-    @Test fun setLeftWorksRightAfterAClickOnABoundary() = timelineUi {
+    @Test fun setLeftWorksRightAfterAClickOnABoundary() = timelineUi({ it.copy(edit = it.edit.copy(selectAfterDrag = false)) }) {
         click(onTier(0, bound(0, 5)))
         // the pointer moves on to 1.62 s (inside the phoneme 1.5..1.8): Q puts that phoneme's start there
         hover(onAudio(1.62))
@@ -44,8 +44,11 @@ class TimelineB3Test {
         assertEquals(1.62, bound(0, 5), 1.0 / PPS)
     }
 
-    @Test fun theOldBehaviourSelectingThePhonemeIsASettingAway() = timelineUi({ it.copy(edit = it.edit.copy(selectAfterDrag = true)) }) {
+    @Test fun clickingOrDraggingABoundarySelectsItsPhonemeByDefault() = timelineUi {
         click(onTier(0, bound(0, 5)))
         assertEquals(Selection.Interval(IntervalRef(0, 4)), main { ed.selection })
+        val b = bound(0, 3)
+        drag(onTier(0, b), onTier(0, b).copy(x = x(b) + 20f))
+        assertEquals(Selection.Interval(IntervalRef(0, 2)), main { ed.selection })
     }
 }

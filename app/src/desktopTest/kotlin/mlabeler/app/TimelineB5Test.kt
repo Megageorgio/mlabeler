@@ -4,7 +4,7 @@ import kotlin.test.*
 
 /** UX spec B5: a short piece around a dragged boundary is heard, rate-limited, and stops on release. */
 class TimelineB5Test {
-    @Test fun theDragPreviewIsRateLimitedAndStopsOnRelease() = timelineUi {
+    @Test fun theDragPreviewIsRateLimitedAndStopsOnRelease() = timelineUi({ it.copy(edit = it.edit.copy(playOnDrag = true)) }) {
         val pieces = ArrayList<Pair<Long, Pair<Double, Double>>>()
         var stops = 0
         main {
@@ -34,7 +34,7 @@ class TimelineB5Test {
         main { ed.previewClock = { 0L }; ed.onPreview = null; ed.onPreviewStop = null }
     }
 
-    @Test fun theDragPreviewCanBeTurnedOff() = timelineUi({ it.copy(edit = it.edit.copy(playOnDrag = false)) }) {
+    @Test fun theDragPreviewIsOffByDefault() = timelineUi {
         var pieces = 0
         main { ed.onPreview = { _, _ -> pieces++ } }
         drag(onTier(0, bound(0, 5)), onTier(0, bound(0, 5)).copy(x = x(bound(0, 5)) + 40f), steps = 20)

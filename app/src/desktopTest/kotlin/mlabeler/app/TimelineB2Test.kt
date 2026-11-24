@@ -15,7 +15,7 @@ class TimelineB2Test {
         assertFalse(main { ed.canUndo }, "the drag was exactly one undo step")
     }
 
-    @Test fun aSmallWobbleOnABoundaryDoesNotMoveIt() = timelineUi {
+    @Test fun aSmallWobbleOnABoundaryDoesNotMoveItWithAThreshold() = timelineUi({ it.copy(edit = it.edit.copy(dragThresholdDp = 3f)) }) {
         val before = main { ed.doc }
         val b = bound(0, 5)
         val p = onTier(0, b)
@@ -39,14 +39,14 @@ class TimelineB2Test {
         assertFalse(main { ed.canUndo })
     }
 
-    @Test fun theBoundaryKeepsItsDistanceToThePointer() = timelineUi {
+    @Test fun theBoundaryKeepsItsDistanceToThePointerWithAThreshold() = timelineUi({ it.copy(edit = it.edit.copy(dragThresholdDp = 3f)) }) {
         val b = bound(0, 5)
         // pressed 4 px right of the line: the line moves with the pointer, it doesn't jump under it
         drag(onTier(0, b).copy(x = x(b) + 4f), onTier(0, b).copy(x = x(b) + 34f))
         assertEquals(b + 30 / PPS, bound(0, 5), 1e-6)
     }
 
-    @Test fun aThresholdOf0IsTheOldBehaviour() = timelineUi({ it.copy(edit = it.edit.copy(dragThresholdDp = 0f)) }) {
+    @Test fun byDefaultTheFirstPixelMovesTheBoundary() = timelineUi {
         val b = bound(0, 5)
         // no threshold: the first pixel moves the boundary, and a mouse puts it right under the pointer
         drag(onTier(0, b).copy(x = x(b) + 4f), onTier(0, b).copy(x = x(b) + 6f), steps = 2)

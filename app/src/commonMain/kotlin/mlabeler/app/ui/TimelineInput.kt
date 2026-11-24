@@ -105,7 +105,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-/** How far from a boundary a press grabs it, dp: with a mouse (Settings → Mouse, 8 by default), with a finger (UX spec B4). */
+/** How far from a boundary a press grabs it, dp: with a mouse (Settings → Mouse, 6 by default), with a finger (UX spec B4). */
 internal fun grabMouse(ed: EditorState) = ed.app.settings.edit.grabRadiusDp.coerceIn(2f, 30f)
 internal const val GRAB_TOUCH = 20f
 /** The label text near a boundary is a handle too (unless turned off): a press in the top [LABEL_HANDLE_SHARE] of a
@@ -123,7 +123,7 @@ internal fun grabReach(ed: EditorState, g: Geom, y: Float, touch: Boolean, densi
 
 /**
  * The boundary a press at [x] would grab, within [grab] px (see [grabReach]). Over the audio only the active tier's
- * boundaries are grabbed. The nearest wins; the selected one wins a tie (boundaries at the same place or a pixel apart).
+ * boundaries are grabbed. Prefer the selected boundary when it is in reach; otherwise grab the nearest one.
  */
 internal fun hitBound(ed: EditorState, g: Geom, region: Region?, x: Float, grab: Float): BoundRef? {
     // labels are locked while the sound is edited: a press near a boundary selects sound like anywhere else
@@ -137,10 +137,9 @@ internal fun hitBound(ed: EditorState, g: Geom, region: Region?, x: Float, grab:
     val tier = doc.tiers.getOrNull(k) as? IntervalTier ?: return null
     fun px(b: Int) = ((tier.bounds[b] - ed.viewStart) * ed.pixelsPerSecond).toFloat()
     val b = tier.nearestBound(ed.viewStart + x / ed.pixelsPerSecond)
-    val d = abs(px(b) - x)
-    if (d > grab) return null
+    if (abs(px(b) - x) > grab) return null
     val sel = (ed.selection as? Selection.Bound)?.ref
-    if (sel != null && sel.tier == k && sel.bound != b && sel.bound < tier.bounds.size && abs(abs(px(sel.bound) - x) - d) <= 1f) return sel
+    if (sel != null && sel.tier == k && sel.bound in tier.bounds.indices && abs(px(sel.bound) - x) <= grab) return sel
     return BoundRef(k, b)
 }
 

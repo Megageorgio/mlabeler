@@ -117,7 +117,7 @@ data class EditSettings(
     val nudgeMs: Float = 5f,
     /** A boundary or oto marker starts moving once the pointer has gone this far, dp (a finger: the touch slop);
      *  0 = at once, a mouse then puts it right under the pointer. */
-    val dragThresholdDp: Float = 3f,
+    val dragThresholdDp: Float = 0f,
     /** The view during playback: "off", "page" (turns the page at the edge) or "keep" (the playhead stays at [followAt]). */
     val follow: String = "off",
     val followAt: Float = 0.5f,
@@ -128,15 +128,15 @@ data class EditSettings(
     val newFormat: LabelFormat = LabelFormat.Lab,
     val otoLockedDrag: Boolean = true,
     /** How far from a boundary (or oto marker) a mouse press grabs it, dp. */
-    val grabRadiusDp: Float = 8f,
+    val grabRadiusDp: Float = 6f,
     /** The label text near a boundary grabs it too: a press in the top of a lane within 10 dp of it. */
-    val labelHandle: Boolean = true,
+    val labelHandle: Boolean = false,
     /** oto: after a marker is moved by hand: "none", "next" (the next entry), "done" (marked done) or "done-next". */
     val otoAfterEdit: String = "none",
     /** Only after this marker ([mlabeler.core.format.OtoMarker] name); empty = any. */
     val otoAfterMarker: String = "",
     /** Play a short piece around a boundary while it is dragged (40 ms apart at most, see EditorState.previewAt). */
-    val playOnDrag: Boolean = true,
+    val playOnDrag: Boolean = false,
     /** Which phoneme a boundary "belongs" to: "end" = the one that ends at it, "start" = the one that starts at it.
      *  Deleting a selected boundary removes that phoneme; Space plays it. */
     val boundaryOwner: String = "end",
@@ -147,7 +147,7 @@ data class EditSettings(
     /** After adding a boundary with the mouse: play the part before it. */
     val cutPlay: Boolean = true,
     /** After moving a boundary, select the phoneme it belongs to (Space then plays it). */
-    val selectAfterDrag: Boolean = false, // off: the boundary stays selected, so , and . nudge it at once (UX spec B3)
+    val selectAfterDrag: Boolean = true,
     /** A click on the waveform or spectrogram removes the phoneme selection (Space then plays from the cursor). */
     val audioClickDeselects: Boolean = true,
     /** Playback speed, 0.25..1, pitch kept. */
@@ -165,20 +165,19 @@ data class EditSettings(
 
 /**
  * What mouse gestures do, on label lanes and on the waveform/spectrogram. Values are [MouseActions] ids.
- * A plain click never changes the labels (UX spec B1): it selects or places the cursor; renaming is a double click.
  */
 @Serializable
 data class MouseSettings(
     /** A plain click on a label lane / on the audio: select, split, play… */
-    val tierClick: String = MouseActions.SELECT,
-    val audioClick: String = MouseActions.CURSOR,
+    val tierClick: String = MouseActions.RENAME,
+    val audioClick: String = MouseActions.PLAY_FROM,
     val tierDouble: String = MouseActions.RENAME,
-    val tierRight: String = MouseActions.PLAY,
+    val tierRight: String = MouseActions.PLAY_FROM,
     val tierMiddle: String = MouseActions.DESELECT,
     val tierCtrl: String = MouseActions.PLAY_FROM,
     val tierAlt: String = MouseActions.DESELECT,
-    val audioDouble: String = MouseActions.SELECT,
-    val audioRight: String = MouseActions.PLAY_SPAN,
+    val audioDouble: String = MouseActions.SPLIT_NAME,
+    val audioRight: String = MouseActions.PLAY,
     val audioMiddle: String = MouseActions.DESELECT,
     val audioCtrl: String = MouseActions.PLAY_FROM,
     val audioAlt: String = MouseActions.DESELECT,
@@ -368,7 +367,7 @@ data class AppSettings(
     /** Jumps of the view (to a selection, a found place, a difference) glide instead of happening at once. */
     val smoothView: Boolean = true,
     /** The boundary under the pointer is drawn thicker before it is grabbed (shows what a press would move). */
-    val hoverBoundary: Boolean = true,
+    val hoverBoundary: Boolean = false,
     /** What autolabel, a plugin, undo or redo changed glows for a moment. */
     val flashChanges: Boolean = true,
     /** The tip the next start shows. */
