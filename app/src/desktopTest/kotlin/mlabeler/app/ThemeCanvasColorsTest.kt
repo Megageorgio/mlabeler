@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 /** Colours on the canvas come from the theme (UX spec C4): visible on light lanes, as before on dark ones. */
 class ThemeCanvasColorsTest {
     @Test fun darkThemesKeepTheirColours() {
-        for (t in listOf(Themes.modernDark, Themes.calmDark, Themes.contrast)) {
+        for (t in listOf(Themes.modernDark, Themes.contrast)) {
             assertEquals(Color.White, t.note, t.id)
             assertEquals(Color(0xFF39E1FF), t.pitch, t.id)
             assertEquals(listOf(Color(0xFFFF4D4D), Color(0xFFFFB020), Color(0xFF7CFF6B)), t.formants, t.id)

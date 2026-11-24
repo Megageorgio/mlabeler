@@ -118,8 +118,7 @@ private val formantsOnLight = listOf(Color(0xFFC62828), Color(0xFFB86E00), Color
 object Themes {
     private val magma = listOf(0x000004L, 0x1c1044L, 0x4f127bL, 0x812581L, 0xb5367aL, 0xe55964L, 0xfb8761L, 0xfec287L, 0xfcfdbfL).map(::hex)
     /**
-     * Magma with a quieter floor: the quiet part (noise, where magma is a saturated purple) darker and greyer, the
-     * loud part — the harmonics, the information — as bright as in magma (UX spec C1, the calm-dark theme).
+     * An optional spectrogram palette: darker and greyer in the quiet part, unchanged for loud harmonics.
      */
     private val magmaCalm = listOf(0x0b0b10L, 0x141219L, 0x1f1a28L, 0x352540L, 0x6a2f6aL, 0xc0476fL, 0xfb8761L, 0xfec287L, 0xfcfdbfL).map(::hex)
     private val ice = listOf(0x0b0e14L, 0x14233aL, 0x1d4e7aL, 0x2b84a8L, 0x5fbfc9L, 0xb6e6e2L, 0xf4fbf7L).map(::hex)
@@ -138,25 +137,6 @@ object Themes {
         playhead = hex(0xff5c7a), cursor = Color(0x99e6e8ec), selectionRange = Color(0x29a6cf82),
         tierText = hex(0xe6e8ec), tierColors = listOf(hex(0xa6cf82), hex(0x7aa2ff), hex(0xf2c46d), hex(0xd99cff), hex(0x5fd0d6)),
         spectrogram = magma, radius = 8.dp, borderWidth = 1.dp, square = false,
-    )
-
-    /**
-     * A calmer look to choose (UX spec C1): the interface keeps mLabeler's green accent, while the data get their
-     * own colours — a neutral grey-green waveform, one amber for everything selected (used for nothing else), a
-     * spectrogram with a quieter floor, a dashed cursor and a tab on the selected boundary.
-     */
-    val calmDark = Tokens(
-        id = "calm-dark", dark = true,
-        bg = hex(0x16181c), panel = hex(0x1d2026), panelAlt = hex(0x252932), border = hex(0x323743),
-        text = hex(0xe6e8ec), muted = hex(0x8c93a1), accent = hex(0xa6cf82), onAccent = hex(0x15240c),
-        danger = hex(0xff6b6b), ok = hex(0x4fc9b0), warn = hex(0xff9e57),
-        laneBg = hex(0x121419), wave = hex(0xccd3c1), waveCenter = hex(0x2a2f3a),
-        bound = hex(0xc9cfdb), boundSelected = hex(0xffc247), intervalSelected = Color(0x40ffc247), intervalHover = Color(0x1fffffff),
-        playhead = hex(0xff5c7a), cursor = Color(0x99e6e8ec), selectionRange = Color(0x26ffc247),
-        // amber is the selection's: the third tier colour (amber in modern-dark) is coral here
-        tierText = hex(0xe6e8ec), tierColors = listOf(hex(0xa6cf82), hex(0x7aa2ff), hex(0xf28b82), hex(0xd99cff), hex(0x5fd0d6)),
-        spectrogram = magmaCalm, radius = 8.dp, borderWidth = 1.dp, square = false,
-        intervalFrame = hex(0xffc247), cursorStyle = "dash", boundTab = true,
     )
 
     val modernLight = Tokens(
@@ -232,7 +212,7 @@ object Themes {
         note = hex(0x100806), pitch = hex(0x1d5f8a), formants = formantsOnLight, otoMarkers = otoOnLight,
     )
 
-    val builtIn = listOf(modernDark, calmDark, modernLight, retro, fairy, contrast, mintaka)
+    val builtIn = listOf(modernDark, modernLight, retro, fairy, contrast, mintaka)
 
     /** Themes from files (see ThemeFiles). */
     var custom by androidx.compose.runtime.mutableStateOf<List<CustomTheme>>(emptyList())

@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
  * The modern-dark ones also get a greyscale copy: what is selected must be told apart without colour (UX spec C1).
  */
 class UxShotsTest {
-    private val themes = listOf("modern-dark", "modern-light", "calm-dark")
+    private val themes = listOf("modern-dark", "modern-light")
 
     /** What each picture shows: the selection, and whether the pitch lane is on. */
     private enum class Kind { Phoneme, Boundary, Pitch }
@@ -62,10 +62,7 @@ class UxShotsTest {
                 return img
             }
             repeat(30) { render(); delay(10) }
-            val known = withContext(Dispatchers.Main) { mlabeler.app.theme.Themes.all.map { it.id } }
             for (theme in themes) {
-                // calm-dark exists only from UX round 2 on: before it the picture would show the default
-                if (theme !in known) continue
                 for (kind in Kind.entries) {
                     withContext(Dispatchers.Main) {
                         // the pitch picture: its own lane with the piano keys

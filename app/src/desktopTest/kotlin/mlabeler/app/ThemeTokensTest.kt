@@ -10,11 +10,10 @@ import mlabeler.app.theme.selectionFrame
 import mlabeler.core.io.Workspace
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
-/** The calm-dark theme of UX round 2 (spec C1), the default theme left as it was, and how older files meet them. */
+/** The default theme stays unchanged and settings and themes from earlier releases still load. */
 class ThemeTokensTest {
     private fun hex(v: Long) = Color(v or 0xFF000000)
 
@@ -40,39 +39,6 @@ class ThemeTokensTest {
         assertEquals(Themes.modernDark.accent, Themes.modernDark.selectionFrame)
     }
 
-    @Test fun calmDarkGivesTheSelectionAColourOfItsOwn() {
-        val calm = Themes.byId("calm-dark")
-        assertEquals("calm-dark", calm.id)
-        assertTrue(Themes.builtIn.any { it.id == "calm-dark" }, "listed with the other themes")
-        val selection = listOf(calm.boundSelected, calm.selectionFrame, calm.intervalSelected.copy(alpha = 1f), calm.selectionRange.copy(alpha = 1f))
-        // one colour for everything selected
-        assertEquals(1, selection.toSet().size, "selection colours: $selection")
-        // and it is not the interface accent, nor used by the data or the signals
-        val others = listOf(calm.accent, calm.ok, calm.warn, calm.danger, calm.playhead, calm.wave) + calm.tierColors
-        for (o in others) assertNotEquals(o, selection[0])
-        // "done" is not the accent either
-        assertNotEquals(calm.accent, calm.ok)
-        // the cursor is dashed, the playhead solid; the selected boundary has a tab: they differ by form
-        assertEquals("dash", calm.cursorStyle)
-        assertTrue(calm.boundTab)
-        // the interface is mLabeler's: the same green accent as modern-dark
-        assertEquals(Themes.modernDark.accent, calm.accent)
-    }
-
-    @Test fun calmDarkKeepsTheLoudPartOfTheSpectrogramBright() {
-        val calm = Themes.calmDark.spectrogram
-        val magma = Themes.modernDark.spectrogram
-        fun luma(c: Color) = 0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue
-        fun sat(c: Color) = maxOf(c.red, c.green, c.blue) - minOf(c.red, c.green, c.blue)
-        // the harmonics (the loudest third) as bright as in magma
-        for (i in calm.size * 2 / 3 until calm.size) assertTrue(luma(calm[i]) >= luma(magma[i]) - 0.05f, "stop $i too dark")
-        // the floor (the quiet third, where the noise is) darker and less saturated
-        for (i in 1 until calm.size / 3 + 1) {
-            assertTrue(luma(calm[i]) <= luma(magma[i]), "stop $i brighter than magma")
-            assertTrue(sat(calm[i]) < sat(magma[i]), "stop $i as saturated as magma")
-        }
-    }
-
     @Test fun settingsOfEarlierVersionsKeepTheirTheme() {
         // written with encodeDefaults = false: a theme never changed is not in the file, and stays modern-dark
         val untouched = Workspace.json.decodeFromString(AppSettings.serializer(), """{ "scale": 1.15 }""")
@@ -80,9 +46,11 @@ class ThemeTokensTest {
         assertEquals(Themes.modernDark, Themes.byId(untouched.theme))
         val chosen = Workspace.json.decodeFromString(AppSettings.serializer(), """{ "theme": "modern-light" }""")
         assertEquals("modern-light", chosen.theme)
-        val calm = Workspace.json.decodeFromString(AppSettings.serializer(), """{ "theme": "calm-dark" }""")
-        assertEquals(Themes.calmDark, Themes.byId(calm.theme))
-        // a theme that is gone (modern-dark-classic of test builds) falls back to the default
+        // Removed themes fall back without changing the other settings.
+        val calm = Workspace.json.decodeFromString(AppSettings.serializer(), """{ "theme": "calm-dark", "scale": 1.15 }""")
+        assertFalse(Themes.builtIn.any { it.id == "calm-dark" })
+        assertEquals(Themes.modernDark, Themes.byId(calm.theme))
+        assertEquals(1.15f, calm.scale)
         assertEquals(Themes.modernDark, Themes.byId("modern-dark-classic"))
     }
 
@@ -100,14 +68,19 @@ class ThemeTokensTest {
         assertEquals(Themes.modernDark.cursorStyle, t.cursorStyle)
         assertEquals(Themes.modernDark.boundTab, t.boundTab)
         assertEquals(t.accent, t.selectionFrame)
-        // a copy of calm-dark keeps its own
-        val onCalm = assertNotNull(ThemeFiles.decode("""{ "id": "x", "base": "calm-dark" }""")).first
-        assertEquals(Themes.calmDark.selectionFrame, onCalm.selectionFrame)
-        assertEquals("dash", onCalm.cursorStyle)
-        // and what is written reads back the same
-        val again = assertNotNull(ThemeFiles.decode(ThemeFiles.encode(onCalm, onCalm.id, "Calm copy"))).first
-        assertEquals(onCalm.selectionFrame, again.selectionFrame)
-        assertEquals(onCalm.cursorStyle, again.cursorStyle)
-        assertEquals(onCalm.boundTab, again.boundTab)
+    }
+
+    @Test fun anEditedCopyOfTheRemovedThemeKeepsItsSavedStyles() {
+        val copy = """{ "id": "x", "base": "calm-dark", "cursorStyle": "dash", "boundTab": true,
+            "colors": { "intervalFrame": "#ffc247" } }"""
+        val saved = assertNotNull(ThemeFiles.decode(copy)).first
+        assertEquals(hex(0xffc247), saved.selectionFrame)
+        assertEquals("dash", saved.cursorStyle)
+        assertEquals(true, saved.boundTab)
+        assertEquals(Themes.modernDark.laneBg, saved.laneBg) // omitted keys use the current default
+        val again = assertNotNull(ThemeFiles.decode(ThemeFiles.encode(saved, saved.id, "Calm copy"))).first
+        assertEquals(saved.selectionFrame, again.selectionFrame)
+        assertEquals(saved.cursorStyle, again.cursorStyle)
+        assertEquals(saved.boundTab, again.boundTab)
     }
 }

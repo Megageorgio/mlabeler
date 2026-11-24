@@ -104,10 +104,9 @@ private val groups = listOf(
 )
 private val cursorLineT = L("Cursor line", "Линия курсора")
 private val boundTabT = L("A tab on top of the selected boundary", "Флажок над выбранной границей")
-internal val calmDarkT = L("Calm dark", "Спокойная тёмная")
 
 /** Names of the built-in themes, for the swatches here and at the first start. */
-internal fun builtInThemeNames() = mapOf("modern-dark" to S.themeModernDark(), "calm-dark" to calmDarkT(), "modern-light" to S.themeModernLight(),
+internal fun builtInThemeNames() = mapOf("modern-dark" to S.themeModernDark(), "modern-light" to S.themeModernLight(),
     "retro" to S.themeRetro(), "retro-fairy" to S.themeFairy(), "contrast" to S.themeContrast(), "mintaka" to S.themeMintaka())
 
 /** Settings page: pick a theme; copies of themes can be changed in every detail. */
@@ -117,12 +116,13 @@ fun ThemesPage(app: AppState) {
     val c = T.c
     val s = app.settings
     val data = Platform.dataDir()
-    val current = Themes.custom.firstOrNull { it.tokens.id == s.theme }
+    val activeTheme = Themes.byId(s.theme).id
+    val current = Themes.custom.firstOrNull { it.tokens.id == activeTheme }
     val names = builtInThemeNames()
     Fold(themesT()) {
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (t in Themes.builtIn) ThemeSwatch(t, names[t.id] ?: t.id, s.theme == t.id) { app.update { it.copy(theme = t.id) } }
-            for (ct in Themes.custom) ThemeSwatch(ct.tokens, ct.name, s.theme == ct.tokens.id) { app.update { it.copy(theme = ct.tokens.id) } }
+            for (t in Themes.builtIn) ThemeSwatch(t, names[t.id] ?: t.id, activeTheme == t.id) { app.update { it.copy(theme = t.id) } }
+            for (ct in Themes.custom) ThemeSwatch(ct.tokens, ct.name, activeTheme == ct.tokens.id) { app.update { it.copy(theme = ct.tokens.id) } }
         }
         SwitchLine(dimT(), s.settingsDim) { v -> app.update { it.copy(settingsDim = v) } }
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
