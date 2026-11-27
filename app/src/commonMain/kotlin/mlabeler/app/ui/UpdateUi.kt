@@ -54,8 +54,8 @@ internal object UpdateTitles {
         "Версия {0} скачана (установлена {1}). Кнопка «Установить» откроет системную установку.")
     fun channelName(c: String) = when (c) { "alpha" -> alpha(); "beta" -> beta(); else -> stable() }
     val openUpdateFolder = L("Open the folder with the update", "Открыть папку с обновлением")
-    val manualHint = L("You can put it in place by hand: close mLabeler, then copy the folders app, runtime and natives (and the files beside them) from the opened folder into the program folder, replacing the old ones. The settings, data and models are elsewhere and stay as they are.",
-        "Можно установить вручную: закройте mLabeler, затем скопируйте папки app, runtime и natives (и файлы рядом с ними) из открывшейся папки в папку программы с заменой. Настройки, данные и модели хранятся отдельно и не пострадают.")
+    val manualHint = L("You can put it in place by hand: close mLabeler, delete the folders app, runtime and natives in the program folder, then copy those folders (and the files beside them) from the opened folder there. The settings, data and models stay as they are.",
+        "Можно установить вручную: закройте mLabeler, удалите в папке программы папки app, runtime и natives, затем скопируйте туда эти папки (и файлы рядом с ними) из открывшейся папки. Настройки, данные и модели не пострадают.")
 }
 
 /** What went wrong with the update and, where the program couldn't put it in place by itself, how to do it by hand. */
