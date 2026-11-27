@@ -199,15 +199,16 @@ fun CleanupTools(app: AppState, ed: mlabeler.app.state.EditorState, compact: Boo
 
 private val brushT = L("Brush on the spectrogram", "Кисть по спектрограмме")
 private val brushHint = L(
-    "Paint over a sound on the spectrogram (a breath, a click, a hum) and press Delete: those frequencies go at those moments, the rest stays. A new stroke starts a new selection; Shift adds to it, Alt or the right button erases from it, Esc clears it. Ctrl+Z undoes the change.",
-    "Закрасьте звук на спектрограмме (вдох, щелчок, гул) и нажмите Delete: эти частоты в эти моменты уходят, остальное остаётся. Новый мазок начинает новое выделение; Shift добавляет к нему, Alt или правая кнопка стирают из него, Esc сбрасывает. Отмена изменения — Ctrl+Z.",
+    "Paint over a sound on the spectrogram (a breath, a click, a hum) and press Delete: those frequencies go at those moments, the rest stays. Every stroke adds to the selection; Alt or the right button erases from it. Until the selection is removed, Ctrl+Z takes strokes back one by one and Esc clears it; after that Ctrl+Z undoes the change of the sound.",
+    "Закрасьте звук на спектрограмме (вдох, щелчок, гул) и нажмите Delete: эти частоты в эти моменты уходят, остальное остаётся. Каждый мазок добавляется к выделению; Alt или правая кнопка стирают из него. Пока выделенное не убрано, Ctrl+Z отменяет мазки по одному, а Esc снимает всё выделение; после этого Ctrl+Z отменяет изменение звука.",
 )
 private val brushOnT = L("Paint with the brush", "Рисовать кистью")
 private val brushSizeT = L("Size", "Размер")
 private val brushSoftT = L("Soft edge", "Мягкость края")
 private val brushDbT = L("Lower by", "Насколько убрать")
 private val brushEraseT = L("Remove the painted (Delete)", "Убрать закрашенное (Delete)")
-private val brushClearT = L("Clear", "Сбросить")
+private val brushUndoT = L("Undo a stroke (Ctrl+Z)", "Отменить мазок (Ctrl+Z)")
+private val brushClearT = L("Clear the brush selection (Esc)", "Снять выделение кистью (Esc)")
 
 /** The spectrogram brush of sound editing mode: on and off, its size, edge and strength, and removing what it painted. */
 @Composable
@@ -229,6 +230,7 @@ fun BrushTools(app: AppState, ed: mlabeler.app.state.EditorState) {
         val painted = !ed.spectralMask.isEmpty()
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Btn(brushEraseT(), primary = true, enabled = painted && !ed.cleanup.busy) { ed.cleanup.erasePainted() }
+            if (ed.canUndoBrush) Btn(brushUndoT()) { ed.undoBrushStroke() }
             if (painted) Btn(brushClearT()) { ed.clearMask() }
         }
     }

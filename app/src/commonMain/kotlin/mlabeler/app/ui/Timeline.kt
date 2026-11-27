@@ -783,13 +783,12 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             return@awaitEachGesture
                         }
 
-                        // sound editing with the brush: paints a part of the spectrogram. A new stroke starts a new
-                        // selection, Shift adds to it, Alt or the right button erases from it
+                        // sound editing with the brush: paints a part of the spectrogram. Every stroke adds to the
+                        // selection (Ctrl+Z takes strokes back one by one, Esc clears it), Alt or the right button erases
                         if (ed.soundMode && ed.brush && ed.mode == Mode.Labels && g.specBottom > g.specTop &&
                             down.position.y in g.specTop..g.specBottom && !first.buttons.isTertiaryPressed) {
                             val erase = first.buttons.isSecondaryPressed || mods.isAltPressed
-                            if (ed.maskItem != ed.item?.id || (!erase && !mods.isShiftPressed)) ed.spectralMask.clear()
-                            ed.maskItem = ed.item?.id
+                            ed.beginBrushStroke()
                             val cs = ed.app.settings.clean
                             val r = cs.brushSize * density
                             val h = g.specBottom - g.specTop
@@ -1376,7 +1375,7 @@ internal fun brushMelTop(ed: EditorState): Double {
     return Spectrogram.hzToMel(min(top, ed.spectrogram?.maxFreq ?: top))
 }
 
-/** What the brush painted, tinted over the spectrogram, and the brush's circle (its hard core dashed inside). */
+/** What the brush painted, tinted over the spectrogram, and the brush itself: its hard core full, its soft edge fading. */
 internal fun DrawScope.drawSpectralMask(ed: EditorState, g: Geom, c: Tokens) {
     if (!ed.soundMode || g.specBottom <= g.specTop) return
     @Suppress("UNUSED_VARIABLE") val v = ed.maskVersion
@@ -1404,10 +1403,17 @@ internal fun DrawScope.drawSpectralMask(ed: EditorState, g: Geom, c: Tokens) {
     if (!ed.brush || at.second !in g.specTop..g.specBottom) return
     val r = ed.app.settings.clean.brushSize * density
     val o = Offset(at.first, at.second)
+    val soft = ed.app.settings.clean.brushSoftness.coerceIn(0f, 1f)
+    val core = r * (1f - soft)
+    // the brush as it paints: full inside its hard core, the soft edge fading out like the painted weight
+    val stops = (0..8).map { k ->
+        val d = k / 8f
+        d to c.accent.copy(alpha = 0.55f * mlabeler.core.dsp.SpectralMask.weight(d.toDouble(), soft))
+    }.toTypedArray()
+    drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(*stops, center = o, radius = r), r, o)
     drawCircle(c.text.copy(alpha = 0.85f), r, o, style = Stroke(1.2f * density))
-    val core = r * (1f - ed.app.settings.clean.brushSoftness)
-    if (core > 2 * density && core < r - density) drawCircle(c.text.copy(alpha = 0.5f), core, o,
-        style = Stroke(1f * density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * density, 3 * density))))
+    if (core > 2 * density && core < r - density) drawCircle(c.text.copy(alpha = 0.75f), core, o,
+        style = Stroke(1f * density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4 * density, 2 * density))))
 }
 
 /** How long the numbers of a dragged boundary stay after the release, fading at the end, ms. */
