@@ -75,6 +75,7 @@ object ToolLabels {
     val lock = L("Together", "Вместе")
     val record = L("Record", "Запись")
     val cut = L("Scissors", "Ножницы")
+    val segments = L("Segments", "Нарезка")
 
     fun group(id: String): L = when (id) {
         ToolbarGroups.FILES -> L("Files", "Файлы")
@@ -205,6 +206,8 @@ fun ToolbarGroupsRow(app: AppState, ed: EditorState) {
                     B(Icons.ripple, ToolLabels.ripple, Commands.ripple, hint = S.ripple() + " — " + S.rippleHint(), active = s.edit.ripple)
                     B(Icons.link, ToolLabels.linked, Commands.linked, hint = S.linked() + " — " + S.linkedHint(), active = s.edit.linked)
                     B(Icons.soundEdit, ToolLabels.sound, Commands.soundMode, active = ed.soundMode)
+                    // cutting into segments sits next to sound editing (it works there too)
+                    B(Icons.segments, ToolLabels.segments, Commands.segments, active = app.showSegments)
                 }
             }
             ToolbarGroups.AUTO -> if (ed.mode == Mode.Oto || mlabeler.app.AppInfo.TOOLKIT_ENABLED) Group {
