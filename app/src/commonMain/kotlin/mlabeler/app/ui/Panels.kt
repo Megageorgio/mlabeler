@@ -692,22 +692,34 @@ private fun CompareAddButton(ed: EditorState) {
     Box {
         IconBtn(Icons.plus, addCompareT(), size = 26.dp) { open = !open }
         MenuPopup(open, onDismiss = { open = false }, focusable = true) {
-            MenuItems(listOf(
-                MItem(folderItemT()) { ed.app.pickFolder(folderTitle) { ed.addCompareFolder(it); ed.backToEditor() } },
-                MItem(fileItemT()) {
-                    val start = ed.item?.audioPath?.let { Paths.parent(it) }
-                    scope.launch {
-                        val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                            Platform.pickFileNative(fileTitle, listOf("TextGrid", "lab", "txt", "ds", "seg", "inf", "csv"), start)
-                        }
-                        if (f != null) ed.addCompareFile(f)
-                        ed.backToEditor()
+            val start = ed.item?.audioPath?.let { Paths.parent(it) }
+            val folderItem = MItem(folderItemT()) { ed.app.pickFolder(folderTitle) { ed.addCompareFolder(it); ed.backToEditor() } }
+            // without a system file dialog (phones): the labels files next to the recording
+            val fileItem = if (Platform.hasNativeFolderPicker) MItem(fileItemT()) {
+                scope.launch {
+                    val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        Platform.pickFileNative(fileTitle, compareFileExts, start)
                     }
-                },
-            )) { open = false }
+                    if (f != null) ed.addCompareFile(f)
+                    ed.backToEditor()
+                }
+            } else {
+                val own = ed.item?.labelPath
+                val files = remember(start, own) {
+                    if (start == null) emptyList()
+                    else runCatching { mlabeler.core.io.PlatformFs.list(start) }.getOrDefault(emptyList())
+                        .filter { p -> p != own && compareFileExts.any { x -> x.equals(Paths.ext(p), ignoreCase = true) } }.sorted()
+                }
+                MSub(fileItemT(), if (files.isEmpty()) listOf(MItem(noLabelsFilesT(), enabled = false) {})
+                    else files.map { p -> MItem(Paths.name(p)) { ed.addCompareFile(p); ed.backToEditor() } })
+            }
+            MenuItems(listOf(folderItem, fileItem)) { open = false }
         }
     }
 }
+
+private val compareFileExts = listOf("TextGrid", "lab", "txt", "ds", "seg", "inf", "csv")
+private val noLabelsFilesT = L("No labels files next to the recording", "Рядом с записью нет файлов разметки")
 
 @Composable
 private fun CompareSection(ed: EditorState) {
