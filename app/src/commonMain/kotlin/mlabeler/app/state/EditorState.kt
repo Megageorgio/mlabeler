@@ -762,10 +762,21 @@ class EditorState(
         return spots.size
     }
 
-    fun dropModelResult(r: Reference) {
+    /**
+     * Removes model result [r] from the comparison; with [offerBack] (the ✕ of the Compare panel) the message about
+     * it has a button that puts it back where it was.
+     */
+    fun dropModelResult(r: Reference, offerBack: Boolean = false) {
         val id = item?.id ?: return
-        modelResults[id] = modelResults[id].orEmpty() - r
+        val list = modelResults[id].orEmpty()
+        val at = list.indexOf(r)
+        modelResults[id] = list - r
         loadReferences()
+        if (offerBack && at >= 0) app.message(compareRemovedT.format(r.name), action = bringBackT()) {
+            val now = modelResults[id].orEmpty()
+            if (r !in now) modelResults[id] = now.toMutableList().apply { add(at.coerceAtMost(size), r) }
+            if (item?.id == id) loadReferences()
+        }
     }
 
     // ---------- autolabel through the toolkit ----------
@@ -890,9 +901,17 @@ class EditorState(
         loadReferences()
     }
 
+    /** Takes [dir] off the comparison; the message about it has a button that puts it back where it was. */
     fun removeCompareFolder(dir: String) {
+        val at = workspace.state.compareFolders.indexOf(dir)
         workspace.updateState { s -> s.copy(compareFolders = s.compareFolders - dir) }
         loadReferences()
+        if (at >= 0) app.message(compareRemovedT.format(Paths.name(dir)), action = bringBackT()) {
+            workspace.updateState { s ->
+                if (dir in s.compareFolders) s else s.copy(compareFolders = s.compareFolders.toMutableList().apply { add(at.coerceAtMost(size), dir) })
+            }
+            loadReferences()
+        }
     }
 
     /** Replaces the matching tier with the reference's (undoable). */
@@ -1291,14 +1310,114 @@ class EditorState(
         }
     }
 
-    /** Scans the folder again, keeping the open file. */
+    /**
+     * Scans the folder again, keeping the open file. A recording renamed or moved by another program (Explorer)
+     * stays open under its new name, and unsaved labels of recordings that left the list are never lost (see
+     * [followVanished]).
+     */
     fun rescan() {
         val id = item?.id
-        items = workspace.scan()
+        val fresh = workspace.scan()
+        val followed = followVanished(items, fresh)
+        items = fresh
         labelIndex = null
         readLabelTimes()
-        index = items.indexOfFirst { it.id == id }
+        val target = id?.let { followed[it] ?: it }
+        index = items.indexOfFirst { it.id == target }
+        if (index >= 0 && target != id) {
+            lastLoadedPath = items[index].audioPath
+            loadReferences()
+        }
         if (index < 0 && items.isNotEmpty()) open(0)
+    }
+
+    /** Size and time of each opened recording as it was read (see [followVanished]). */
+    internal val audioStamps = mutableMapOf<String, Pair<Long, Long>>()
+
+    private fun stampOf(path: String): Pair<Long, Long>? =
+        runCatching { workspace.fs.size(path) to workspace.fs.lastModified(path) }.getOrNull()?.takeIf { it.second > 0 }
+
+    /**
+     * Recordings in [before] but not in [after] (renamed, moved or deleted by another program) that are open or have
+     * unsaved labels: each follows the one new recording with the same size and time (a rename or a move keeps
+     * both; among several, the one of the same type), so its labels, undo steps and marks go with it. When there is
+     * no such recording, unsaved labels are written where they can't be lost (see [keepUnsaved]). Returns the new id
+     * of each recording followed.
+     */
+    private fun followVanished(before: List<Item>, after: List<Item>): Map<String, String> {
+        val now = after.mapTo(HashSet()) { it.id }
+        val open = item?.id
+        val gone = before.filter { it.id !in now && (it.id == open || histories[it.id]?.dirty == true) }
+        if (gone.isEmpty()) return emptyMap()
+        val was = before.mapTo(HashSet()) { it.id }
+        val fresh = after.filter { it.id !in was }
+        val freshStamps = fresh.associate { it.id to stampOf(it.audioPath) }
+        val out = mutableMapOf<String, String>()
+        for (old in gone) {
+            val stamp = audioStamps[old.id]
+            val same = if (stamp == null) emptyList() else fresh.filter { f -> f.id !in out.values && freshStamps[f.id] == stamp }
+            val match = same.singleOrNull() ?: same.filter { Paths.ext(it.audioPath) == Paths.ext(old.audioPath) }.singleOrNull()
+            val h = histories[old.id]
+            if (match != null) {
+                followFile(old, match)
+                out[old.id] = match.id
+                if (h?.dirty == true) app.message(followedT.format(old.id, match.id))
+            } else if (h?.dirty == true) {
+                keepUnsaved(old, h)
+            }
+        }
+        return out
+    }
+
+    /** What this folder keeps about recording [old] (undo history, marks, drawn pitch…) now belongs to [new]. */
+    private fun followFile(old: Item, new: Item) {
+        histories.remove(old.id)?.let { histories[new.id] = it }
+        openedOrder.indexOf(old.id).takeIf { it >= 0 }?.let { openedOrder[it] = new.id }
+        labelMtime.remove(old.id)
+        new.labelPath?.let { p -> labelMtime[new.id] = runCatching { workspace.fs.lastModified(p) }.getOrDefault(0L) }
+        modelResults.remove(old.id)?.let { modelResults[new.id] = it }
+        audioStamps.remove(old.id)?.let { audioStamps[new.id] = it }
+        if (old.id in pickedFiles) pickedFiles = pickedFiles - old.id + new.id
+        for ((from, to) in listOf(f0Path(old.id) to f0Path(new.id), gainPath(old.id) to gainPath(new.id))) runCatching {
+            if (workspace.fs.exists(from)) { workspace.fs.copy(from, to); workspace.fs.delete(from) }
+        }
+        workspace.updateState { s ->
+            val st = s.items[old.id]
+            s.copy(items = if (st == null) s.items else s.items - old.id + (new.id to st), lastItem = if (s.lastItem == old.id) new.id else s.lastItem)
+        }
+    }
+
+    /** A recording that is no longer in the list, as far as its [id] tells (its labels file is not known). */
+    private fun itemFor(id: String) = Item(id, id.split('/').fold(workspace.root) { dir, part -> Paths.join(dir, part) }, null, null)
+
+    /**
+     * Writes the unsaved labels [h] of [old], a recording no longer in the list: next to it when it is still there
+     * (only hidden from the list), else with all their tiers into .mlabeler/recovered, saying where. The history
+     * goes in both cases; false (and the history kept) when even that write failed.
+     */
+    private fun keepUnsaved(old: Item, h: History<LabelDoc>): Boolean {
+        val d = h.current
+        try {
+            if (workspace.fs.exists(old.audioPath)) {
+                exclusiveWrite {
+                    bumpWrite(old.id)
+                    workspace.writeLabels(old, d, d.end, if (old.labelFormat == null) workspace.state.defaultFormat else null)
+                }
+            } else {
+                val path = exclusiveWrite { workspace.writeRecovered(old.id, d) }
+                app.message(recoveredT.format(old.id, workspace.relative(path)), error = true)
+            }
+        } catch (e: Exception) {
+            app.message(S.cannotSave.format(e.message ?: e.toString()), error = true)
+            return false
+        }
+        histories.remove(old.id)
+        openedOrder.remove(old.id)
+        if (history === h) {
+            history = null
+            committed = null
+        }
+        return true
     }
 
     fun marks(item: Item): ItemMarks {
@@ -1467,9 +1586,13 @@ class EditorState(
         loadJob = scope.launch {
             // the sound and its peaks come together, so the waveform is there in the first frame it is shown
             // (UX spec A7); the labels follow, read after a write of this file still going on
-            val mtime = withContext(Dispatchers.Default) { runCatching { workspace.fs.lastModified(item.audioPath) }.getOrDefault(0L) }
+            val (mtime, stamp) = withContext(Dispatchers.Default) {
+                runCatching { workspace.fs.lastModified(item.audioPath) }.getOrDefault(0L) to stampOf(item.audioPath)
+            }
             ensureActive()
             audioMtime = mtime
+            // to follow the recording when another program renames or moves it (see followVanished)
+            if (stamp != null) audioStamps[item.id] = stamp
             val ready = candidate?.takeIf { it.mtime == mtime }
             val decoded = ready?.let { Result.success(it.audio to it.peaks) } ?: withContext(Dispatchers.Default) {
                 runCatching {
@@ -1889,9 +2012,14 @@ class EditorState(
      * until the write succeeds, so a failure is written again when the folder closes.
      */
     internal fun saveLabelsInBackground() {
-        val it = item ?: return
-        val d = committed ?: return
         val h = history ?: return
+        val it = item ?: run {
+            // the open recording left the list (see rescan): its unsaved labels are not dropped with it
+            val id = histories.entries.firstOrNull { e -> e.value === h }?.key
+            if (h.dirty && id != null) keepUnsaved(itemFor(id), h)
+            return
+        }
+        val d = committed ?: return
         val dur = duration
         val format = if (it.labelFormat == null) workspace.state.defaultFormat else null
         // what is drawn now: the next file clears f0Edits and pitch before this write may run
@@ -1967,10 +2095,16 @@ class EditorState(
     fun savePendingChanges(): Boolean {
         finishEditing()
         var saved = !labelsDirty || saveLabels(quiet = true)
-        for ((id, h) in histories) {
+        for ((id, h) in histories.toList()) {
             if (!h.dirty || id == item?.id) continue
             try {
-                val original = items.firstOrNull { it.id == id } ?: error("Recording is missing: $id")
+                val original = items.firstOrNull { it.id == id }
+                if (original == null) {
+                    // gone from the folder without being followed (see rescan): the labels go where they can't be
+                    // lost, and closing is not held up by a recording that isn't there
+                    if (!keepUnsaved(itemFor(id), h)) saved = false
+                    continue
+                }
                 val d = h.current
                 // a background write of this file (saved on switching) not yet on disk is not needed any more
                 val updated = exclusiveWrite {
@@ -2978,6 +3112,12 @@ private val renamedFileT = mlabeler.app.i18n.L("Renamed: {0} → {1}", "Пере
 private val trashedManyT = mlabeler.app.i18n.L("Files moved to the trash: {0} ({1})", "Перемещено в корзину файлов: {0} ({1})")
 private val mergedT = mlabeler.app.i18n.L("Joined {0} recordings into {1}", "Склеено записей: {0}, в {1}")
 private val mergeExistsT = mlabeler.app.i18n.L("{0} already exists", "{0} уже существует")
+private val followedT = L("{0} was renamed or moved by another program: its unsaved labels went with it to {1}",
+    "{0} переименован или перемещён другой программой: несохранённая разметка перешла к {1}")
+private val recoveredT = L("{0} is no longer in the folder; its unsaved labels were saved to {1}",
+    "{0} больше нет в папке; несохранённая разметка сохранена в {1}")
+private val compareRemovedT = L("Comparison removed: {0}", "Сравнение убрано: {0}")
+private val bringBackT = L("Bring back", "Вернуть")
 private val badMergeNameT = mlabeler.app.i18n.L("the name is empty or has characters a file name can't have", "имя пустое или в нём есть недопустимые символы")
 private val trashedT = mlabeler.app.i18n.L("{0} was moved to {1}", "{0} перемещён в {1}")
 private val fileOpFailedT = mlabeler.app.i18n.L("The operation failed: {0}", "Не удалось выполнить: {0}")

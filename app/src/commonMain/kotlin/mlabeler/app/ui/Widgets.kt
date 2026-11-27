@@ -68,6 +68,9 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -320,6 +323,12 @@ fun Modifier.trackTextFocus(): Modifier {
     }
 }
 
+/**
+ * Undo (false) or redo (true) of the labels for [Field], given by the editor screen: true when it was done (the
+ * editor takes the keyboard back, which ends the typing in the field); null outside the editor.
+ */
+val LocalFieldUndo = androidx.compose.runtime.compositionLocalOf<((redo: Boolean) -> Boolean)?> { null }
+
 @Composable
 fun Field(
     value: String,
@@ -331,6 +340,11 @@ fun Field(
 ) {
     val c = T.c
     val shape = RoundedCornerShape(c.radius)
+    // Ctrl+Z / Ctrl+Y in a field whose text is as it was when it got the keyboard undo the labels, not the field
+    // (e.g. after removing a tier with the focus still in a field); once its text is changed, they are the field's
+    val fieldUndo = LocalFieldUndo.current
+    val current by androidx.compose.runtime.rememberUpdatedState(value)
+    var textAtFocus by remember { mutableStateOf<String?>(null) }
     BasicTextField(
         value = value,
         onValueChange = onChange,
@@ -339,7 +353,15 @@ fun Field(
         cursorBrush = SolidColor(c.accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
-        modifier = modifier.height(if (Platform.isMobile) 44.dp else 32.dp).trackTextFocus(),
+        modifier = modifier.height(if (Platform.isMobile) 44.dp else 32.dp).trackTextFocus()
+            .onFocusChanged { st -> if (!st.isFocused) textAtFocus = null else if (textAtFocus == null) textAtFocus = current }
+            .onPreviewKeyEvent { e ->
+                val handle = fieldUndo ?: return@onPreviewKeyEvent false
+                if (e.type != KeyEventType.KeyDown || textAtFocus == null || current != textAtFocus) return@onPreviewKeyEvent false
+                val redo = Commands.redo.keys.any { it.matches(e) }
+                if (!redo && Commands.undo.keys.none { it.matches(e) }) return@onPreviewKeyEvent false
+                handle(redo)
+            },
         decorationBox = { inner ->
             Box(
                 Modifier.fillMaxWidth().fillMaxHeight().clip(shape).background(c.bg).border(c.borderWidth, c.border, shape).padding(horizontal = 10.dp),

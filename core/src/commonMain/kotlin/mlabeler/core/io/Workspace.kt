@@ -282,6 +282,22 @@ class Workspace(val root: String, val fs: FileSystem = PlatformFs) {
     }
 
     /**
+     * Writes [doc] with all its tiers as .mlabeler/recovered/<[id] without its extension>.TextGrid (a free name:
+     * " (2)", " (3)"… when taken) and returns the path: the unsaved labels of a recording that is no longer there.
+     */
+    fun writeRecovered(id: String, doc: LabelDoc): String {
+        val parts = id.split('/', '\\').filter { it.isNotEmpty() }
+        val rel = parts.dropLast(1) + Paths.stem(parts.lastOrNull() ?: "recording")
+        val base = rel.fold(Paths.join(metaDir, "recovered")) { dir, part -> Paths.join(dir, part) }
+        var path = "$base.TextGrid"
+        var n = 2
+        while (fs.exists(path)) path = "$base (${n++}).TextGrid"
+        fs.mkdirs(Paths.parent(path))
+        fs.write(path, TextGridFormat.write(doc, doc.end).encodeToByteArray())
+        return path
+    }
+
+    /**
      * Writes labels in the item's format (or [format]) and returns the updated item.
      * The previous file is copied to .mlabeler/backup once per session.
      */
