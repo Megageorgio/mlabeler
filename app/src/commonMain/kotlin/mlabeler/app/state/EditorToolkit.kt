@@ -254,8 +254,7 @@ fun EditorState.autolabel(from: Double, to: Double, model: String, language: Str
             if (replace) {
                 placeLabels(part, from, to)
             } else {
-                modelResults[it.id] = modelResults[it.id].orEmpty() + EditorState.Reference(model, "", part, from to to)
-                loadReferences()
+                addModelResult(it.id, EditorState.Reference(model, "", part, from to to))
             }
             val check = mlabeler.app.toolkit.ToolkitClient.diagnosisOf(result)?.let { "\n" + selfCheckText(it) }.orEmpty()
             app.message((if (replace) S.autolabelDone() else S.autolabelCompareDone()) + check)

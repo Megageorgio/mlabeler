@@ -70,8 +70,7 @@ class ModelComparison(private val ed: EditorState) {
     fun show(m: Candidate) {
         val it = ed.item ?: return
         val (doc, range) = openResults[m.key] ?: return
-        ed.modelResults[it.id] = ed.modelResults[it.id].orEmpty().filter { r -> r.name != m.name } + EditorState.Reference(m.name, "", doc, range)
-        ed.loadReferences()
+        ed.addModelResult(it.id, EditorState.Reference(m.name, "", doc, range), replace = true)
     }
 
     fun stop() {
