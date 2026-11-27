@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -389,14 +390,17 @@ fun Inspector(ed: EditorState, modifier: Modifier = Modifier) {
             "tiers" -> if (doc != null) InspectorSection(ed, id, S.tiers(), trailing = {
                 IconBtn(Icons.plus, S.addTier(), size = 26.dp) {
                     ed.updateDoc { Edits.addTier(it, S.newTierName.format(it.tiers.size + 1), ed.duration) }
+                    // Ctrl+Z goes to the editor again, not to the button
+                    ed.backToEditor()
                 }
             }) {
             for ((k, tier) in doc.tiers.withIndex()) {
-                TierRow(ed, k, tier.name, k == ed.activeTier, k, doc.tiers.size)
+                // a row's own state (being renamed) stays with its tier when one above is removed or moved
+                key(k, tier.name) { TierRow(ed, k, tier.name, k == ed.activeTier, k, doc.tiers.size) }
             }
             }
             "compare" -> if (doc != null) InspectorSection(ed, id, compareTitle(), trailing = {
-                IconBtn(Icons.plus, addFolder(), size = 26.dp) { ed.app.pickFolder(addFolder()) { ed.addCompareFolder(it) } }
+                IconBtn(Icons.plus, addFolder(), size = 26.dp) { ed.app.pickFolder(addFolder()) { ed.addCompareFolder(it); ed.backToEditor() } }
             }) { CompareSection(ed) }
             "problems" -> if (doc != null) InspectorSection(ed, id, S.problems()) {
             if (ed.problems.isEmpty()) {
@@ -532,6 +536,14 @@ private val probSpace = L("Space inside the phoneme", "Пробел внутри
 private val probNotes = L("Notes don't last as long as the phonemes of this sentence", "Ноты не совпадают по длине с фонемами этого предложения")
 private val probTwoPauses = L("Two same pauses in a row", "Две одинаковые паузы подряд")
 
+/**
+ * After a button of the Tiers or Compare panel, keys go to the editor again: Ctrl+Z undoes what the button did
+ * instead of going to the button (or to a text field that had the focus).
+ */
+private fun EditorState.backToEditor() {
+    runCatching { requestFocus() }
+}
+
 @Composable
 private fun TierRow(ed: EditorState, k: Int, name: String, active: Boolean, index: Int, count: Int) {
     val c = T.c
@@ -555,9 +567,9 @@ private fun TierRow(ed: EditorState, k: Int, name: String, active: Boolean, inde
         }
         val small = if (Platform.isMobile) 36.dp else 24.dp
         IconBtn(Icons.edit, S.renameTier(), size = small) { editing = !editing }
-        IconBtn(Icons.up, S.moveUp(), enabled = index > 0, size = small) { ed.updateDoc { Edits.moveTier(it, k, k - 1) }; ed.activeTier = k - 1 }
-        IconBtn(Icons.down, S.moveDown(), enabled = index < count - 1, size = small) { ed.updateDoc { Edits.moveTier(it, k, k + 1) }; ed.activeTier = k + 1 }
-        IconBtn(Icons.trash, S.deleteTier(), enabled = count > 1, size = small) { ed.updateDoc { Edits.removeTier(it, k) } }
+        IconBtn(Icons.up, S.moveUp(), enabled = index > 0, size = small) { ed.updateDoc { Edits.moveTier(it, k, k - 1) }; ed.activeTier = k - 1; ed.backToEditor() }
+        IconBtn(Icons.down, S.moveDown(), enabled = index < count - 1, size = small) { ed.updateDoc { Edits.moveTier(it, k, k + 1) }; ed.activeTier = k + 1; ed.backToEditor() }
+        IconBtn(Icons.trash, S.deleteTier(), enabled = count > 1, size = small) { ed.updateDoc { Edits.removeTier(it, k) }; ed.backToEditor() }
     }
 }
 
@@ -606,15 +618,16 @@ private fun CompareSection(ed: EditorState) {
         Text(compareHint(), color = c.muted, fontSize = 12.sp)
         return
     }
-    for ((dir, r) in entries) {
+    for ((dir, r) in entries) key(dir, if (dir.isEmpty()) r else null) {
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val name = if (dir.isEmpty()) r!!.name + (r.range?.let { (a, b) -> "  ${formatTime(a)}–${formatTime(b)}" } ?: "") else Paths.name(dir)
                 val hidden = r != null && ed.isHidden(r)
                 Text(name, color = if (hidden) c.muted else c.text, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (r != null) IconBtn(if (hidden) Icons.eyeOff else Icons.eye, if (hidden) showRef() else hideRef(), size = 24.dp) { ed.setHidden(r, !hidden) }
+                if (r != null) IconBtn(if (hidden) Icons.eyeOff else Icons.eye, if (hidden) showRef() else hideRef(), size = 24.dp) { ed.setHidden(r, !hidden); ed.backToEditor() }
                 IconBtn(Icons.close, S.removeFromList(), size = 24.dp) {
-                    if (dir.isEmpty()) r?.let { ed.dropModelResult(it) } else ed.removeCompareFolder(dir)
+                    if (dir.isEmpty()) r?.let { ed.dropModelResult(it, offerBack = true) } else ed.removeCompareFolder(dir)
+                    ed.backToEditor()
                 }
             }
             if (r == null) {

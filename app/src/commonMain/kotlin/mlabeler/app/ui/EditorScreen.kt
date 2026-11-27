@@ -151,13 +151,27 @@ fun EditorScreen(app: AppState, ed: EditorState) {
             }
     ) {
         val wc = widthClass(maxWidth)
-        when (wc) {
-            WidthClass.Compact -> CompactEditor(app, ed)
-            else -> WideEditor(app, ed, wc)
+        // Ctrl+Z / Ctrl+Y in an untouched text field of the panels undo the labels (see Field)
+        val fieldUndo = remember(ed, app) { fieldUndoFor(app, ed) }
+        androidx.compose.runtime.CompositionLocalProvider(LocalFieldUndo provides fieldUndo) {
+            when (wc) {
+                WidthClass.Compact -> CompactEditor(app, ed)
+                else -> WideEditor(app, ed, wc)
+            }
         }
         AutolabelBusy(ed)
         MessageToast(app, if (wc == WidthClass.Compact) 84.dp else 40.dp)
     }
+}
+
+/**
+ * Ctrl+Z / Ctrl+Y of the labels for a text field of the panels whose text is untouched (see [LocalFieldUndo]): the
+ * editor takes the keyboard back, so the next keys go to it too.
+ */
+internal fun fieldUndoFor(app: AppState, ed: EditorState): (Boolean) -> Boolean = { redo ->
+    val cmd = if (redo) Commands.redo else Commands.undo
+    if (ed.editingText != null || ed.toolkitBusy != null || !cmd.enabled(ed)) false
+    else { cmd.run(ed, app); ed.requestFocus(); true }
 }
 
 @Composable
@@ -508,6 +522,17 @@ fun MessageToast(app: AppState, bottom: Dp) {
                 Text("✕", color = c.bg, fontSize = 13.sp,
                     modifier = Modifier.padding(start = 4.dp).clip(RoundedCornerShape(c.radius)).clickable { app.dismissMessage() }.padding(horizontal = 10.dp, vertical = 6.dp))
             }
+        } else if (m.action != null) Row(
+            Modifier.clip(RoundedCornerShape(c.radius)).background(if (m.error) c.danger else c.text)
+                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(m.text, color = c.bg, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false))
+            Text(m.action, color = c.bg, fontSize = 13.sp,
+                modifier = Modifier.padding(start = 12.dp).clip(RoundedCornerShape(c.radius)).background(c.bg.copy(alpha = 0.18f))
+                    .clickable { app.messageAction() }.padding(horizontal = 10.dp, vertical = 6.dp))
+            Text("✕", color = c.bg, fontSize = 13.sp,
+                modifier = Modifier.padding(start = 4.dp).clip(RoundedCornerShape(c.radius)).clickable { app.dismissMessage() }.padding(horizontal = 10.dp, vertical = 6.dp))
         } else Box(
             Modifier.clip(RoundedCornerShape(c.radius)).background(if (m.error) c.danger else c.text)
                 .clickable { app.dismissMessage() }.padding(horizontal = 14.dp, vertical = 9.dp),
