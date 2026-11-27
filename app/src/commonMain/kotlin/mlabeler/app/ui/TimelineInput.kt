@@ -145,6 +145,24 @@ internal fun hitBound(ed: EditorState, g: Geom, region: Region?, x: Float, grab:
 
 internal enum class Gesture { Click, Double, Right, Middle, Ctrl, Alt }
 
+/** How close to the bottom of a label lane, dp, a right click finds the problem mark drawn there (see [hitProblem]). */
+internal const val PROBLEM_MARK_REACH = 7f
+
+/**
+ * The problem whose mark (the strip along the bottom of its interval on a label lane) is under [x], [y], or null.
+ * The last one of an interval, as drawn. A right click there opens its menu instead of the right button's action.
+ */
+internal fun hitProblem(ed: EditorState, g: Geom, region: Region?, x: Float, y: Float, density: Float): Problem? {
+    val r = region as? Region.Tier ?: return null
+    val doc = ed.doc ?: return null
+    val tier = doc.tiers.getOrNull(r.index) as? IntervalTier ?: return null
+    val bottom = g.tierTop(r.index) + g.tierH
+    if (y < bottom - max(PROBLEM_MARK_REACH * density, g.tierH * 0.2f)) return null
+    val i = tier.indexAt(ed.viewStart + x / ed.pixelsPerSecond)
+    if (i < 0) return null
+    return ed.problems.lastOrNull { it.ref.tier == r.index && it.ref.index == i }
+}
+
 /** The configured action for [g] where the pointer is (label lane or audio). */
 internal fun mouseFor(ed: EditorState, region: Region?, g: Gesture): String {
     val m = ed.app.settings.mouse

@@ -574,6 +574,8 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
     val readoutScope = rememberCoroutineScope()
     val readoutFadeMs = rememberUpdatedState(Motion.ms(200))
     val readoutJob = remember { arrayOfNulls<Job>(1) }
+    // the menu of a problem opened by a right click on its mark, and where
+    val problemMenu = remember { mutableStateOf<Pair<Problem, Offset>?>(null) }
     fun showReadout(r: DragReadout) {
         readoutJob[0]?.cancel()
         readout.value = r
@@ -940,6 +942,11 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
 
                         // Right click follows Mouse settings. In oto mode it plays the entry unless set to play-span.
                         if (!touch && first.buttons.isSecondaryPressed) {
+                            // on the mark of a found problem: its menu (skip it, turn its kind off)
+                            hitProblem(ed, g, region, down.position.x, down.position.y, density)?.let {
+                                problemMenu.value = it to down.position
+                                return@awaitEachGesture
+                            }
                             val act = mouseFor(ed, region, Gesture.Right)
                             if (ed.mode == Mode.Oto) { if (act == MouseActions.PLAY_SPAN) ed.playSpanAt(downTime) else ed.playOtoEntry() }
                             else mouseAction(ed, region, downTime, act)
@@ -1169,6 +1176,11 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
             drawCursor(ed, g, c) { t -> ((t - ed.viewStart) * ed.pixelsPerSecond).toFloat() }
             drawSpectralMask(ed, g, c)
             readout.value?.let { drawDragReadout(ed, g, c, measurer, it, readoutAlpha.value, readoutStyle) }
+        }
+        problemMenu.value?.let { (p, at) ->
+            Box(Modifier.offset { IntOffset(at.x.toInt(), at.y.toInt()) }.size(1.dp)) {
+                MenuPopup(true, onDismiss = { problemMenu.value = null }, focusable = true) { ProblemMenu(ed, p) { problemMenu.value = null } }
+            }
         }
         // the lock in the corner of the ruler fixes the sizes of lanes and side panels
         Box(Modifier.align(Alignment.TopEnd).padding(end = 2.dp)) {

@@ -1589,10 +1589,68 @@ class EditorState(
 
     private fun docChanged() {
         docVersion++
+        recheck()
+    }
+
+    /** Runs the checks again on the open labels (after their settings changed: a kind turned off or on). */
+    fun recheck() {
         val d = committed ?: return
         val builtIn = Checks.run(d, settings.checks)
-        problems = builtIn + scriptProblems.takeIf { scriptDoc === d }.orEmpty()
+        problems = shownProblems(d, builtIn + scriptProblems.takeIf { scriptDoc === d }.orEmpty())
         runScripts(d, builtIn)
+    }
+
+    /** Skipped problems of this folder (Skip this check), kept in .mlabeler. */
+    private val problemSkips by lazy { ProblemSkips(workspace.fs, workspace.metaDir) }
+    /** Problems of the open file hidden because they were skipped (the problems list offers to bring them back). */
+    var skippedProblems by mutableIntStateOf(0)
+        private set
+    /** Skipped problems in the whole folder (shown on the settings page); bumped by every change. */
+    var skippedInFolder by mutableIntStateOf(0)
+        private set
+
+    /** [found] without the kinds turned off and the problems skipped in this file. */
+    private fun shownProblems(d: LabelDoc, found: List<Problem>): List<Problem> {
+        val s = settings.checks
+        val skipped = item?.let { problemSkips.of(it.id) }.orEmpty()
+        var hidden = 0
+        val out = found.filter { p ->
+            if (!s.enabled(p.kind)) return@filter false
+            val skip = skipped.isNotEmpty() && ProblemSkips.key(d, p) in skipped
+            if (skip) hidden++
+            !skip
+        }
+        skippedProblems = hidden
+        skippedInFolder = problemSkips.count()
+        return out
+    }
+
+    /** Hides [p] in this file for good (Skip this check); it comes back when its interval changes. */
+    fun skipProblem(p: Problem) {
+        val d = committed ?: return
+        val id = item?.id ?: return
+        val key = ProblemSkips.key(d, p) ?: return
+        problemSkips.add(id, key)
+        recheck()
+    }
+
+    /** Turns off every check of [kind] (All such checks off); Settings → Checks turns it back on. */
+    fun disableProblemKind(kind: Problem.Kind) {
+        app.update { it.copy(checks = it.checks.disable(kind)) }
+        recheck()
+    }
+
+    /** Turns [kind] back on; null = every kind. */
+    fun enableProblemKind(kind: Problem.Kind?) {
+        app.update { it.copy(checks = it.checks.enable(kind)) }
+        recheck()
+    }
+
+    /** Brings back the skipped problems of the open file, or ([all]) of every file of the folder. */
+    fun resetSkippedProblems(all: Boolean) {
+        problemSkips.clear(if (all) null else item?.id ?: return)
+        skippedInFolder = problemSkips.count()
+        recheck()
     }
 
     private var scriptProblems: List<mlabeler.core.check.Problem> = emptyList()
@@ -1619,7 +1677,7 @@ class EditorState(
     private fun runScripts(d: LabelDoc, builtIn: List<mlabeler.core.check.Problem>) {
         scriptJob?.cancel()
         val scripts = checkScripts
-        if (!settings.checks.scripts || scripts.isEmpty()) { scriptProblems = emptyList(); return }
+        if (!settings.checks.scripts || !settings.checks.enabled(Problem.Kind.Script) || scripts.isEmpty()) { scriptProblems = emptyList(); return }
         val name = item?.name ?: ""
         val dur = duration
         scriptJob = scope.launch {
@@ -1632,7 +1690,7 @@ class EditorState(
             if (committed !== d) return@launch
             scriptProblems = found
             scriptDoc = d
-            problems = builtIn + found
+            problems = shownProblems(d, builtIn + found)
         }
     }
 

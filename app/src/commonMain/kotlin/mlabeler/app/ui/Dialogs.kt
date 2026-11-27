@@ -114,6 +114,14 @@ private object CheckTitles {
     val fromDict = mlabeler.app.i18n.L("Take the set from a dictionary:", "Взять набор из словаря:")
     val anyPhoneme = mlabeler.app.i18n.L("Any (not checked)", "Любые (не проверять)")
     val written = mlabeler.app.i18n.L("Example saved: {0}", "Пример сохранён: {0}")
+    val off = mlabeler.app.i18n.L("Turned off and skipped", "Отключённые и пропущенные")
+    val offHint = mlabeler.app.i18n.L("A right click on a found problem (in the list of problems or on its mark at the bottom of the phoneme) skips just it or turns off all such checks. They come back here.",
+        "Щелчок правой кнопкой по найденной проблеме (в списке проблем или по её отметке внизу фонемы) пропускает только её или отключает все такие проверки. Вернуть их можно здесь.")
+    val allOn = mlabeler.app.i18n.L("Every check is on.", "Все проверки включены.")
+    val turnOn = mlabeler.app.i18n.L("Turn on", "Включить")
+    val turnAllOn = mlabeler.app.i18n.L("Turn all on", "Включить все")
+    val skipped = mlabeler.app.i18n.L("Skipped problems in this folder: {0}", "Пропущенных проблем в этой папке: {0}")
+    val resetSkipped = mlabeler.app.i18n.L("Reset skips", "Сбросить пропуски")
 }
 
 private val tipsAtStartT = mlabeler.app.i18n.L("Tip of the day at start", "Совет дня при запуске")
@@ -616,6 +624,25 @@ private fun SettingsPage(app: AppState, section: Section, modifier: Modifier, fo
                         var edge by remember { mutableStateOf(s.checks.edgePause) }
                         Text(CheckTitles.edgeWhich(), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
                         Field(edge, { v -> edge = v; app.update { it.copy(checks = it.checks.copy(edgePause = v.trim())) } }, Modifier.width(160.dp))
+                    }
+                }
+                // what is changed here shows on the open file at once
+                LaunchedEffect(s.checks) { app.editor?.recheck() }
+                Fold(CheckTitles.off()) {
+                    Text(CheckTitles.offHint(), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    val off = s.checks.disabledKinds()
+                    if (off.isEmpty()) Text(CheckTitles.allOn(), color = c.text, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+                    for (k in off) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(problemKindTitle(k), color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Btn(CheckTitles.turnOn()) { app.update { it.copy(checks = it.checks.enable(k)) } }
+                    }
+                    if (off.size > 1) Row(Modifier.padding(top = 4.dp)) {
+                        Btn(CheckTitles.turnAllOn()) { app.update { it.copy(checks = it.checks.enable(null)) } }
+                    }
+                    val ed = app.editor
+                    if (ed != null) Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(CheckTitles.skipped.format(ed.skippedInFolder), color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Btn(CheckTitles.resetSkipped(), enabled = ed.skippedInFolder > 0) { ed.resetSkippedProblems(all = true) }
                     }
                 }
                 if (mlabeler.app.AppInfo.PLUGINS_ENABLED) Fold(CheckTitles.scripts()) {
@@ -1378,6 +1405,8 @@ internal object SettingsHelp {
             h("Checks", CheckTitles.diffsinger, "Issues that make DiffSinger fail: phonemes shorter than one frame, spaces inside a name, two same pauses in a row, zero length, notes not as long as the phonemes of their sentence.",
                 "Ошибки, приводящие к сбою DiffSinger: фонемы короче кадра, пробелы в имени, две одинаковые паузы подряд, нулевая длина, ноты не той длины, что фонемы предложения."),
             h("Checks", CheckTitles.runScripts, "Runs your own checks written as small JavaScript files after every change.", "Запускать свои проверки (небольшие файлы на JavaScript) после каждого изменения."),
+            h("Checks", CheckTitles.off, "Kinds of problems turned off and problems skipped by a right click on them; here they are turned back on and the skips are reset.",
+                "Отключённые виды проблем и проблемы, пропущенные правым щелчком по ним; здесь их можно снова включить и сбросить пропуски."),
 
             h("Toolkit", S.toolkitAutoStart, "The toolkit starts automatically when a tool needs it and stops once no program uses it any more.", "Тулкит запускается автоматически, когда он нужен инструменту, и закрывается, когда им больше не пользуется ни одна программа."),
             h("Toolkit", S.toolkitShare, "Phones and tablets in the same network can use the toolkit of this computer. A token protects it.",

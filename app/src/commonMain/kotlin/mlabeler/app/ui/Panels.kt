@@ -402,11 +402,19 @@ fun Inspector(ed: EditorState, modifier: Modifier = Modifier) {
             if (ed.problems.isEmpty()) {
                 Text(S.noProblems(), color = c.muted, fontSize = 13.sp)
             } else {
+                // a problem's menu (right click or long press): skip it, or turn off its kind
+                var menuFor by remember { mutableStateOf<Problem?>(null) }
                 for (p in ed.problems.take(200)) {
                     val t = doc.tiers.getOrNull(p.ref.tier) as? IntervalTier ?: continue
                     if (p.ref.index >= t.size) continue
+                    // keyed: a row keeps its pointer handler (and the problem it opens a menu for) while the list changes
+                    androidx.compose.runtime.key(p) { Box {
+                    MenuPopup(menuFor == p, onDismiss = { menuFor = null }, focusable = true) {
+                        ProblemMenu(ed, p) { menuFor = null }
+                    }
                     Row(
-                        Modifier.fillMaxWidth().clickable { ed.selectInterval(p.ref) }.padding(vertical = 4.dp),
+                        Modifier.fillMaxWidth().background(if (menuFor == p) c.panelAlt else c.panel)
+                            .withContextMenu(onMenu = { menuFor = p }) { ed.selectInterval(p.ref) }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.warn, null, Modifier.size(14.dp), tint = if (p.severity == mlabeler.core.check.Severity.Error) c.danger else c.warn)
@@ -417,7 +425,12 @@ fun Inspector(ed: EditorState, modifier: Modifier = Modifier) {
                             fontSize = 12.sp, color = c.muted, maxLines = 1,
                         )
                     }
+                    } }
                 }
+            }
+            if (ed.skippedProblems > 0) Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(problemsSkippedT.format(ed.skippedProblems), color = c.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Btn(problemsShowT()) { ed.resetSkippedProblems(all = false) }
             }
             }
         }
@@ -503,6 +516,41 @@ private fun LiveBoundTime(ed: EditorState, ref: mlabeler.core.edit.BoundRef, set
     Recompositions.hit("Inspector.boundTime")
     val live = (ed.doc?.tiers?.getOrNull(ref.tier) as? IntervalTier)?.bounds?.getOrNull(ref.bound) ?: settled
     KeyValue(S.time(), formatTime(live))
+}
+
+private val problemsSkippedT = L("Skipped here: {0}", "Пропущено здесь: {0}")
+private val problemsShowT = L("Show again", "Показать снова")
+private val skipProblemT = L("Skip this check", "Пропустить эту проверку")
+private val disableKindT = L("Turn off all such checks ({0})", "Отключить все такие проверки ({0})")
+private val probEdge = L("No pause at the start or end", "Нет паузы в начале или в конце")
+private val probScripts = L("Own checks (scripts)", "Свои проверки (скрипты)")
+
+/** The menu of a found problem: skip just it (in this file, kept), or turn off its whole kind (Settings → Checks). */
+@Composable
+fun ProblemMenu(ed: EditorState, p: Problem, close: () -> Unit) {
+    MenuItems(listOf(
+        MItem(skipProblemT()) { ed.skipProblem(p) },
+        MItem(disableKindT.format(problemKindTitle(p.kind))) { ed.disableProblemKind(p.kind) },
+    ), close)
+}
+
+/** Name of a kind of problem, without the details of one. */
+@Composable
+fun problemKindTitle(kind: Problem.Kind): String = when (kind) {
+    Problem.Kind.Short -> S.probShort()
+    Problem.Kind.Empty -> S.probEmpty()
+    Problem.Kind.UnknownPhoneme -> S.probUnknown()
+    Problem.Kind.LowConfidence -> S.probConfidence()
+    Problem.Kind.NoPauseAtEdge -> probEdge()
+    Problem.Kind.Long -> probLong()
+    Problem.Kind.LongPause -> probLongPause()
+    Problem.Kind.LongPhrase -> probLongPhrase()
+    Problem.Kind.Script -> probScripts()
+    Problem.Kind.ZeroLength -> probZero()
+    Problem.Kind.BelowFrame -> probFrame()
+    Problem.Kind.SpaceInPhoneme -> probSpace()
+    Problem.Kind.TwoPauses -> probTwoPauses()
+    Problem.Kind.NotesLength -> probNotes()
 }
 
 private val probEdgeStart = mlabeler.app.i18n.L("No pause at the start", "Нет паузы в начале")
