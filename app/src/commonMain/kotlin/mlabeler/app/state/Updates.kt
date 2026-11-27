@@ -82,6 +82,12 @@ class Updater(private val app: AppState, private val scope: CoroutineScope) {
     /** The last thing that went wrong while downloading or installing. */
     var installError by mutableStateOf("")
         private set
+    /**
+     * The folder of a downloaded version that could not be put in place by itself (Windows): the user can copy it
+     * over the program by hand. Null when there is nothing to show.
+     */
+    var manualFolder by mutableStateOf<String?>(null)
+        private set
 
     /** This release can be downloaded and put in place by the program itself. */
     fun canInstall(r: Release): Boolean = mlabeler.app.SelfUpdate.canUse(r.download)
@@ -92,7 +98,11 @@ class Updater(private val app: AppState, private val scope: CoroutineScope) {
         runCatching {
             mlabeler.app.SelfUpdate.prepared()?.let { tag ->
                 val v = Version.parse(tag)
-                if (v != null && current != null && v > current) ready = tag else mlabeler.app.SelfUpdate.discard()
+                if (v != null && current != null && v > current) {
+                    ready = tag
+                    // the last try to put it in place failed (the helper writes why into update.log)
+                    lastInstallFailure()?.let { why -> installError = failedBefore.format(why); manualFolder = updateFolder(tag) }
+                } else mlabeler.app.SelfUpdate.discard()
             }
         }
         if (!app.settings.updates.checkOnStart) return
@@ -116,6 +126,7 @@ class Updater(private val app: AppState, private val scope: CoroutineScope) {
         if (progress != null) return
         progress = 0f
         installError = ""
+        manualFolder = null
         try {
             mlabeler.app.SelfUpdate.prepare(url, r.tag, r.sha256) { p -> progress = p }
             ready = r.tag
@@ -134,8 +145,30 @@ class Updater(private val app: AppState, private val scope: CoroutineScope) {
     fun installNow() {
         if (!AppInfo.SELF_UPDATES_ENABLED) return
         val err = mlabeler.app.SelfUpdate.install(restart = true)
-        if (err != null) { installError = err; return }
+        if (err != null) {
+            if (mlabeler.app.SelfUpdate.installsOnClose) {
+                installError = failedInstall.format(err)
+                manualFolder = ready?.let { updateFolder(it) }
+            } else installError = err
+            return
+        }
         if (mlabeler.app.SelfUpdate.installsOnClose) app.requestQuit()
+    }
+
+    private val updates get() = mlabeler.core.io.Paths.join(Platform.dataDir(), "update")
+
+    /** The unpacked program folder of [tag] in the update folder. */
+    private fun updateFolder(tag: String): String {
+        val base = mlabeler.core.io.Paths.join(updates, tag)
+        val inner = mlabeler.core.io.Paths.join(base, "mLabeler")
+        return if (runCatching { mlabeler.core.io.PlatformFs.isDirectory(inner) }.getOrDefault(false)) inner else base
+    }
+
+    /** Why the last try to put an update in place failed, when the last line of update.log says it did. */
+    private fun lastInstallFailure(): String? {
+        if (!mlabeler.app.SelfUpdate.installsOnClose) return null
+        val text = runCatching { mlabeler.core.io.PlatformFs.read(mlabeler.core.io.Paths.join(updates, "update.log")).decodeToString() }.getOrNull() ?: return null
+        return installFailure(text)
     }
 
     /** The program closes: a downloaded version is put in place (Windows), unless the user turned that off. */
@@ -198,8 +231,10 @@ class Updater(private val app: AppState, private val scope: CoroutineScope) {
             os == "android" -> assets.firstOrNull { (n, _) -> n.lowercase().endsWith("-android.apk") }?.second ?: find(".apk")
             // the fully portable build updates to the portable archive, the others never to it
             os.contains("win") && Platform.portableDir != null -> find("windows", "portable", ".zip")
-            os.contains("win") -> assets.firstOrNull { (n, _) -> n.lowercase().let { it.contains("windows") && it.endsWith(".zip") && !it.contains("portable") } }?.second
-                ?: find(".msi")
+            // Windows 7 and 8.1 run only the .zip build (the .msi has no "mLabeler (Windows 7, 8.1).cmd"): without
+            // one the release page opens, to download by hand
+            os.contains("win") && Platform.legacyWindows -> windowsZip(assets)
+            os.contains("win") -> windowsZip(assets) ?: find(".msi")
             os.contains("mac") -> find(".dmg")
             os == "ios" -> null
             else -> null // Linux: .deb or the portable archive, the person picks on the release page
@@ -213,5 +248,23 @@ class Updater(private val app: AppState, private val scope: CoroutineScope) {
         val upToDate = mlabeler.app.i18n.L("This is the newest version", "Установлена последняя версия")
         val failed = mlabeler.app.i18n.L("Couldn't check for updates: {0}", "Не удалось проверить обновления: {0}")
         val failedDownload = mlabeler.app.i18n.L("Couldn't download the update: {0}", "Не удалось скачать обновление: {0}")
+        val failedInstall = mlabeler.app.i18n.L("Couldn't start installing the update: {0}", "Не удалось запустить установку обновления: {0}")
+        val failedBefore = mlabeler.app.i18n.L("The downloaded version could not be put in place last time: {0}",
+            "В прошлый раз скачанную версию не удалось установить: {0}")
+
+        /** The Windows archive that is not the fully portable one. */
+        internal fun windowsZip(assets: List<Pair<String, String>>): String? =
+            assets.firstOrNull { (n, _) -> n.lowercase().let { it.contains("windows") && it.endsWith(".zip") && !it.contains("portable") } }?.second
+
+        /**
+         * Why the last try to put an update in place failed, from update.log (lines "<time> <text>", written by the
+         * helper, mLabeler.exe or the PowerShell script): null when its last line is not a failure.
+         */
+        internal fun installFailure(log: String): String? {
+            val last = log.lines().map { it.trim() }.lastOrNull { it.isNotEmpty() } ?: return null
+            val text = last.substringAfter(' ', "")
+            return listOf("update failed:", "update not installed:").firstOrNull { text.startsWith(it) }
+                ?.let { text.removePrefix(it).trim().ifEmpty { text } }
+        }
     }
 }
