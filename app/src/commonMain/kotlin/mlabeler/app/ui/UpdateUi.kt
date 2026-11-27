@@ -53,6 +53,20 @@ internal object UpdateTitles {
     val readyTextPhone = L("Version {0} is downloaded (installed: {1}). Install opens the system installer.",
         "Версия {0} скачана (установлена {1}). Кнопка «Установить» откроет системную установку.")
     fun channelName(c: String) = when (c) { "alpha" -> alpha(); "beta" -> beta(); else -> stable() }
+    val openUpdateFolder = L("Open the folder with the update", "Открыть папку с обновлением")
+    val manualHint = L("You can put it in place by hand: close mLabeler, then copy the folders app, runtime and natives (and the files beside them) from the opened folder into the program folder, replacing the old ones. The settings, data and models are elsewhere and stay as they are.",
+        "Можно установить вручную: закройте mLabeler, затем скопируйте папки app, runtime и natives (и файлы рядом с ними) из открывшейся папки в папку программы с заменой. Настройки, данные и модели хранятся отдельно и не пострадают.")
+}
+
+/** What went wrong with the update and, where the program couldn't put it in place by itself, how to do it by hand. */
+@Composable
+private fun InstallProblem(u: mlabeler.app.state.Updater, top: androidx.compose.ui.unit.Dp) {
+    if (u.installError.isEmpty()) return
+    val c = T.c
+    Text(u.installError, color = c.danger, fontSize = 12.sp, modifier = Modifier.padding(top = top))
+    val folder = u.manualFolder ?: return
+    Text(UpdateTitles.manualHint(), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+    Row(Modifier.padding(top = 6.dp)) { Btn(UpdateTitles.openUpdateFolder()) { mlabeler.app.Platform.openInFileManager(folder) } }
 }
 
 private fun label(r: Release) = r.version.let { v ->
@@ -90,7 +104,7 @@ fun UpdateSection(app: AppState, switchRow: @Composable (String, Boolean, (Boole
             } else if (u.lastResult.isNotEmpty()) Text(u.lastResult, color = c.muted, fontSize = 12.sp)
         }
         u.progress?.let { p -> UpdateProgress(p, u.available?.let { label(it) } ?: "") }
-        if (u.installError.isNotEmpty()) Text(u.installError, color = c.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        InstallProblem(u, 4.dp)
     }
 }
 
@@ -142,7 +156,7 @@ fun UpdateOfferDialog(app: AppState) {
                 color = c.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp),
             )
             u.progress?.let { p -> UpdateProgress(p, label(r)) }
-            if (u.installError.isNotEmpty()) Text(u.installError, color = c.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            InstallProblem(u, 6.dp)
             FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Btn(UpdateTitles.skip()) { app.update { it.copy(updates = it.updates.copy(skipped = r.tag)) }; close() }
                 Btn(if (ready && onClose) UpdateTitles.onClose() else UpdateTitles.later()) { close() }
