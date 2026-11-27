@@ -482,6 +482,7 @@ internal fun DrawScope.drawTimeline(
     val nameStyle = tierStyle.copy(fontSize = 10.sp, color = c.muted)
     val labelH = tc.text("Ag", tierStyle).size.height
     for ((k, tier) in doc.tiers.withIndex()) {
+        if (g.isHidden(k)) continue
         val top = g.tierTop(k)
         val bottom = top + g.tierH
         if (top >= g.height) break
@@ -543,7 +544,7 @@ internal fun DrawScope.drawTimeline(
             }
         }
     }
-    if (doc.tiers.isNotEmpty()) drawLine(c.border, Offset(0f, g.tiersTop + g.tierH * doc.tiers.size), Offset(w, g.tiersTop + g.tierH * doc.tiers.size), px)
+    if (doc.tiers.isNotEmpty()) drawLine(c.border, Offset(0f, g.tierTop(doc.tiers.size)), Offset(w, g.tierTop(doc.tiers.size)), px)
     drawReferences(ed, g, c, doc, tc, tierStyle, ::x, tEnd)
 
     // the cursor and the playhead are drawn on their own layer (see TimelineCursor)
@@ -679,7 +680,7 @@ internal fun DrawScope.drawTextCut(layout: androidx.compose.ui.text.TextLayoutRe
     else clipRect(x, y, x + shown, y + layout.size.height) { drawText(layout, topLeft = Offset(x, y)) }
 }
 
-internal fun EditorState.laneTiers() = if (mode == Mode.Oto) 0 else (doc?.tiers?.size ?: 0) + referenceTiers.size
+internal fun EditorState.laneTiers() = if (mode == Mode.Oto) 0 else (doc?.tiers?.size ?: 0) - hiddenTierIndices.size + referenceTiers.size
 
 /** Text on the box of a selected name: the accent's own text colour, or dark/light on a selection colour of its own. */
 private fun selectedNameText(c: Tokens): Color =
@@ -716,6 +717,7 @@ internal fun DrawScope.drawHoverInterval(ed: EditorState, g: Geom, c: Tokens, x:
     if (ed.mode != Mode.Labels || c.intervalHover.alpha <= 0f) return
     val k = ed.activeTier
     val tier = ed.doc?.tiers?.getOrNull(k) as? IntervalTier ?: return
+    if (g.isHidden(k)) return
     val i = tier.indexAt(cur)
     val sel = ed.selection
     if (i < 0 || tier.texts[i].isEmpty() || sel is Selection.Interval && sel.ref.tier == k && sel.ref.index == i) return

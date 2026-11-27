@@ -119,6 +119,7 @@ fun ModelResultsBar(ed: EditorState) {
                 Text(r.name, color = c.text, fontSize = 13.sp, maxLines = 1)
                 r.range?.let { (a, b) -> Text("${formatTime(a)} – ${formatTime(b)}", color = c.muted, fontSize = 12.sp) }
                 Tip(acceptHint()) { Btn(accept(), primary = true, icon = Icons.check) { ed.acceptModelResult(r) } }
+                Tip(addAsTierHint()) { Btn(addAsTierT(), icon = Icons.layers) { ed.referenceToTier(r) } }
                 Btn(discard(), icon = Icons.close) { ed.dropModelResult(r) }
                 Tip(hideHint()) { Btn(hideT(), icon = Icons.eyeOff) { ed.setHidden(r, true) } }
             }
@@ -127,5 +128,8 @@ fun ModelResultsBar(ed: EditorState) {
 }
 
 private val hideT = mlabeler.app.i18n.L("Hide", "Скрыть")
+private val addAsTierT = mlabeler.app.i18n.L("Add as a tier", "Добавить как слой")
+private val addAsTierHint = mlabeler.app.i18n.L("Keep the labels as they are and add the result as a new tier (empty outside its part); Ctrl+Z undoes it",
+    "Оставить разметку как есть и добавить результат новым слоем (вне его участка пустым); Ctrl+Z отменит")
 private val hideHint = mlabeler.app.i18n.L("Keep it for later: it stays in Details → Compare, where it can be shown again or removed",
     "Отложить: результат останется в Подробности → Сравнение, где его можно снова показать или удалить")
