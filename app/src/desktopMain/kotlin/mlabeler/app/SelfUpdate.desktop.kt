@@ -44,6 +44,8 @@ actual object SelfUpdate {
             val root = newRoot(tag) ?: throw IllegalStateException("the archive has no mLabeler.exe")
             if (!File(root, "app").isDirectory || !File(root, "runtime").isDirectory) throw IllegalStateException("the archive is incomplete")
             readyFile.writeText(tag)
+            // a failure logged before is about an earlier try, not this download
+            UpdateSwap.log(updates, "ready to install $tag")
         }
         progress(1f)
     }
@@ -54,7 +56,26 @@ actual object SelfUpdate {
         return listOf(File(into, "mLabeler"), into).firstOrNull { File(it, "mLabeler.exe").isFile }
     }
 
-    actual fun prepared(): String? = runCatching { readyFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() && newRoot(it) != null }
+    actual fun prepared(): String? {
+        cleanup
+        return runCatching { readyFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() && newRoot(it) != null }
+    }
+
+    /**
+     * Once per run (prepared() is asked at start): what an earlier update left in the update folder goes, after a
+     * while, so the helper that put it in place (it runs from there, see [UpdateApply]) is surely gone. The ready
+     * update stays; the list is taken now, so a download started meanwhile is not touched.
+     */
+    private val cleanup: Unit by lazy {
+        if (!supported) return@lazy
+        val old = runCatching { UpdateSwap.leftovers(updates) }.getOrDefault(emptyList())
+        if (old.isEmpty()) return@lazy
+        Thread({
+            runCatching { Thread.sleep(8000) }
+            val keep = runCatching { readyFile.readText().trim() }.getOrDefault("")
+            old.filter { it.name != keep }.forEach { runCatching { it.deleteRecursively() } }
+        }, "mlabeler-update-cleanup").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+    }
 
     actual fun discard() {
         runCatching { updates.listFiles()?.forEach { if (it.name != "update.log") it.deleteRecursively() } }
@@ -76,17 +97,73 @@ actual object SelfUpdate {
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
                     .directory(dir).start()
             } else {
-                // Windows 7 and 8.1 start without mLabeler.exe (it doesn't run there): the script does it
-                val start = File(dir, "mLabeler (Windows 7, 8.1).cmd")
-                val script = updateScript(pid, src, dir, updates, readyFile, tag, start, restart)
-                val encoded = java.util.Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
-                ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-EncodedCommand", encoded)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .directory(updates).start()
+                // Windows 7 and 8.1 start without mLabeler.exe (it doesn't run there), and PowerShell may be missing
+                // or not on the PATH there: the Java helper of the new version does it (see UpdateApply)
+                startLegacyHelper(pid, src, dir, tag, restart)
             }
             done = true
             null
         }.getOrElse { it.message ?: it.toString() }
+    }
+
+    private fun startLegacyHelper(pid: Long, src: File, dir: File, tag: String, restart: Boolean) {
+        val javaw = File(src, "runtime\\bin\\javaw.exe")
+        val problems = mutableListOf<String>()
+        if (javaw.isFile) {
+            // the new version's own helper; the class path is relative to the update folder (the working folder),
+            // so an odd letter in the user's name can't break it
+            val cp = if (UpdateSwap.hasHelper(File(src, "app"))) relative(File(src, "app")) + "\\*"
+                // a release from before the helper: a copy of this version's one (outside the program folder, so
+                // nothing it replaces is in use) runs on the new version's Java
+                else runCatching { copyOwnHelper(pid) }.onFailure { problems += "copying the helper: ${it.message ?: it}" }.getOrNull()
+            if (cp != null) {
+                val started = runCatching {
+                    ProcessBuilder(UpdateSwap.helperCommand(javaw, cp, pid, updates, dir, restart))
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .directory(updates).start()
+                }
+                if (started.isSuccess) {
+                    // it waits for this program, so it is still there unless its Java couldn't start at all
+                    val p = started.getOrThrow()
+                    if (!p.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) return
+                    problems += "the helper stopped at once (exit code ${p.exitValue()})"
+                } else problems += "starting ${javaw.path}: ${started.exceptionOrNull()?.message}"
+            }
+        } else problems += "no ${javaw.path}"
+        // the last resort: PowerShell, by its full path (the PATH may lack it)
+        UpdateSwap.log(updates, "the helper could not be started (${problems.joinToString("; ")}), trying PowerShell")
+        val ps = File(System.getenv("SystemRoot") ?: "C:\\Windows", "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+        val script = updateScript(pid, src, dir, updates, readyFile, tag, File(dir, UpdateApply.LEGACY_START), restart)
+        val encoded = java.util.Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
+        try {
+            ProcessBuilder(if (ps.isFile) ps.path else "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-EncodedCommand", encoded)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
+                .directory(updates).start()
+        } catch (e: Exception) {
+            throw IllegalStateException((problems + "PowerShell: ${e.message ?: e}").joinToString("; "), e)
+        }
+    }
+
+    private fun relative(f: File): String = runCatching { updates.toPath().relativize(f.toPath()).toString() }.getOrDefault(f.path)
+
+    /** Copies the jars or folders the helper of this version needs (its own and Kotlin's) into the update folder. */
+    private fun copyOwnHelper(pid: Long): String {
+        val to = File(updates, "helper-$pid")
+        to.deleteRecursively()
+        return copyHelperClasses(to).joinToString(File.pathSeparator) { relative(it) }
+    }
+}
+
+/** Copies the class path entries holding [UpdateApply] and the Kotlin standard library into [to]; returns the copies. */
+internal fun copyHelperClasses(to: File): List<File> {
+    val sources = listOf(UpdateApply::class.java, KotlinVersion::class.java)
+        .map { File(it.protectionDomain.codeSource.location.toURI()) }.distinct()
+    to.mkdirs()
+    return sources.mapIndexed { k, f ->
+        val copy = File(to, if (f.isFile) "$k-${f.name}" else "classes-$k")
+        if (f.isFile) java.nio.file.Files.copy(f.toPath(), copy.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        else UpdateSwap.copyTree(f, copy)
+        copy
     }
 }
 
