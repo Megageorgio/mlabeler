@@ -35,6 +35,8 @@ import mlabeler.app.i18n.S
 import mlabeler.app.state.AppState
 import mlabeler.app.state.EnvironmentEntry
 import mlabeler.app.state.Environments
+import mlabeler.app.state.labelsOnTop
+import mlabeler.app.state.withTiersOnTop
 import mlabeler.app.theme.T
 
 private object SetupTitles {
@@ -46,6 +48,11 @@ private object SetupTitles {
     val themeHint = L("Colours of the whole program. Dark is easier on the eyes in the evening.", "Цвета всей программы. Тёмная тема меньше утомляет глаза вечером.")
     val size = L("Size of text and buttons", "Размер текста и кнопок")
     val sizeHint = L("Pick what is comfortable to read. On a small screen, a smaller size works better.", "Выберите удобный для чтения размер. Для маленького экрана подойдёт размер поменьше.")
+    val phonemes = L("Phonemes", "Фонемы")
+    val phonemesHint = L("Where the lanes with the phonemes are: above the waveform and spectrogram or below them.",
+        "Где полосы с фонемами: над волной и спектрограммой или под ними.")
+    val phonemesTop = L("Above", "Сверху")
+    val phonemesBottom = L("Below", "Снизу")
     val updates = L("New versions", "Новые версии")
     val updatesHint = L("At start the program can look on the internet for a newer version and ask whether to download it. Nothing is installed without asking.",
         "При запуске программа может проверить в интернете, есть ли новая версия, и предложить скачать её. Без подтверждения ничего не устанавливается.")
@@ -83,6 +90,12 @@ fun SetupDialog(app: AppState) {
             }
             SetupItem(SetupTitles.size(), SetupTitles.sizeHint()) {
                 for (v in listOf(0.8f, 0.9f, 1f, 1.15f, 1.3f, 1.5f)) Chip("${(v * 100).toInt()}%", kotlin.math.abs(s.scale - v) < 0.01f) { app.update { it.copy(scale = v) } }
+            }
+            // kept by the environment chosen next (built-in environments don't move the labels)
+            SetupItem(SetupTitles.phonemes(), SetupTitles.phonemesHint()) {
+                val top = s.layout.labelsOnTop
+                Chip(SetupTitles.phonemesTop(), top) { choosePhonemesOnTop(app, true) }
+                Chip(SetupTitles.phonemesBottom(), !top) { choosePhonemesOnTop(app, false) }
             }
             if (mlabeler.app.AppInfo.SELF_UPDATES_ENABLED) SetupItem(SetupTitles.updates(), SetupTitles.updatesHint()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -125,6 +138,9 @@ fun SetupDialog(app: AppState) {
         }
     }
 }
+
+/** The first start's choice of where the phonemes are: above the sound ([top]) or below; environments keep it. */
+internal fun choosePhonemesOnTop(app: AppState, top: Boolean) = app.update { it.copy(layout = it.layout.withTiersOnTop(top)) }
 
 /** One choice of the first start: a name, one line of explanation, the controls. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -174,7 +190,9 @@ fun EnvironmentCards(
                         androidx.compose.foundation.layout.Spacer(Modifier.weight(1f).height(8.dp))
                         // what it looks like instead of a list of words; the words are in the tooltip
                         Tip(EnvContents.of(e.env).joinToString("\n") { (k, v) -> "$k: $v" }) {
-                            EnvPreview(e.env, Modifier.fillMaxWidth().height(64.dp))
+                            // a built-in one keeps the labels where they are now (see Environments.apply)
+                            val env = if (e.builtIn) e.env.copy(layout = e.env.layout.withTiersOnTop(app.settings.layout.labelsOnTop)) else e.env
+                            EnvPreview(env, Modifier.fillMaxWidth().height(64.dp))
                         }
                     }
                 }
@@ -312,17 +330,21 @@ fun EnvPreview(e: mlabeler.app.state.Environment, modifier: Modifier) {
             if (l.showPower) add(c.muted)
         }
         val labelsH = 6 * px
-        val areaB = bottom - labelsH - 2 * px
+        // the label strip above or below the sound lanes
+        val labelsTop = l.labelsOnTop
+        val labelsY = if (labelsTop) top else bottom - labelsH
+        val areaT = if (labelsTop) top + labelsH + 2 * px else top
+        val areaB = if (labelsTop) bottom else bottom - labelsH - 2 * px
         if (l.overlay || lanes.isEmpty()) {
             drawRoundRect(androidx.compose.ui.graphics.Color(0xFFE07A3F).copy(alpha = 0.5f), androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Size(right - left, bottom - top), r)
             drawRect(c.wave.copy(alpha = 0.8f), androidx.compose.ui.geometry.Offset(left, (top + bottom) / 2 - 2 * px), androidx.compose.ui.geometry.Size(right - left, 4 * px))
-            drawRect(c.text.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(left, bottom - labelsH), androidx.compose.ui.geometry.Size(right - left, labelsH))
+            drawRect(c.text.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(left, labelsY), androidx.compose.ui.geometry.Size(right - left, labelsH))
         } else {
-            val each = (areaB - top) / lanes.size
+            val each = (areaB - areaT) / lanes.size
             for ((i, col) in lanes.withIndex()) {
-                drawRoundRect(col.copy(alpha = 0.55f), androidx.compose.ui.geometry.Offset(left, top + i * each), androidx.compose.ui.geometry.Size(right - left, each - 1.5f * px), androidx.compose.ui.geometry.CornerRadius(px))
+                drawRoundRect(col.copy(alpha = 0.55f), androidx.compose.ui.geometry.Offset(left, areaT + i * each), androidx.compose.ui.geometry.Size(right - left, each - 1.5f * px), androidx.compose.ui.geometry.CornerRadius(px))
             }
-            drawRect(c.text.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(left, bottom - labelsH), androidx.compose.ui.geometry.Size(right - left, labelsH))
+            drawRect(c.text.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(left, labelsY), androidx.compose.ui.geometry.Size(right - left, labelsH))
         }
     }
 }

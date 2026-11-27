@@ -8,7 +8,9 @@ import mlabeler.core.io.Paths
 import mlabeler.core.io.PlatformFs
 import mlabeler.core.io.Workspace
 
-@Serializable
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@kotlinx.serialization.KeepGeneratedSerializer
+@Serializable(with = LayoutSettingsJson::class)
 data class LayoutSettings(
     val showFiles: Boolean = true,
     val showInspector: Boolean = true,
@@ -41,8 +43,12 @@ data class LayoutSettings(
     val powerShare: Float = 0.18f,
     /** Waveform over the spectrogram and labels over both, instead of separate lanes. */
     val overlay: Boolean = false,
-    /** Label tiers above the audio instead of below. */
-    val tiersOnTop: Boolean = false,
+    /**
+     * Label tiers above the audio instead of below: on top for new users (chosen on the first start). Always
+     * written to settings.json; a saved layout without it predates this default and keeps the old one, below
+     * (see [LayoutSettingsJson]).
+     */
+    val tiersOnTop: Boolean = true,
     /** Spectrogram lane above the waveform lane. */
     val spectrogramFirst: Boolean = false,
     /** Which side the files/entries panel and the details panel are on: "left" or "right". */
@@ -93,6 +99,39 @@ data class LayoutSettings(
     /** Opacity of the waveform over the spectrogram: 1 = as in its own lane. */
     val overlayWaveFillAlpha: Float = 0.85f,
 )
+
+/**
+ * [LayoutSettings] in settings.json (and in saved layouts and environments). [LayoutSettings.tiersOnTop] became
+ * true by default, but files are written without default values: one saved before that has no "tiersOnTop" and
+ * meant false (labels below), so a missing key reads as false. It is therefore always written.
+ */
+internal object LayoutSettingsJson : kotlinx.serialization.json.JsonTransformingSerializer<LayoutSettings>(LayoutSettings.generatedSerializer()) {
+    private const val TOP = "tiersOnTop"
+
+    override fun transformSerialize(element: kotlinx.serialization.json.JsonElement) =
+        if (element is kotlinx.serialization.json.JsonObject && TOP !in element)
+            kotlinx.serialization.json.JsonObject(element + (TOP to kotlinx.serialization.json.JsonPrimitive(true)))
+        else element
+
+    override fun transformDeserialize(element: kotlinx.serialization.json.JsonElement) =
+        if (element is kotlinx.serialization.json.JsonObject && TOP !in element)
+            kotlinx.serialization.json.JsonObject(element + (TOP to kotlinx.serialization.json.JsonPrimitive(false)))
+        else element
+}
+
+/**
+ * Labels above ([top]) or below the audio. An own lane order (arranged lanes, the studio environment) keeps the
+ * order of the other lanes and gets the labels first or last, so the choice shows whatever the order was.
+ */
+fun LayoutSettings.withTiersOnTop(top: Boolean): LayoutSettings {
+    if (laneOrder.isEmpty()) return copy(tiersOnTop = top)
+    val rest = laneOrder - "labels"
+    return copy(tiersOnTop = top, laneOrder = if (top) listOf("labels") + rest else rest + "labels")
+}
+
+/** True when the label lanes are drawn above the audio (by the lane order, or the switch when there is none). */
+val LayoutSettings.labelsOnTop: Boolean
+    get() = if (laneOrder.isEmpty()) tiersOnTop else laneOrder.firstOrNull { it in setOf("labels", "wave", "spec", "pitch", "power") } == "labels"
 
 @Serializable
 data class ViewSettings(
@@ -340,7 +379,9 @@ object ToolbarGroups {
     val shownWith = mapOf(QUICK to AUTO)
 }
 
-@Serializable
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@kotlinx.serialization.KeepGeneratedSerializer
+@Serializable(with = AppSettingsJson::class)
 data class AppSettings(
     val language: String = "",
     val theme: String = "modern-dark",
@@ -489,6 +530,25 @@ internal object StatusSettingsJson : kotlinx.serialization.json.JsonTransforming
         if ("right" !in migrated) migrated["right"] = array("work", "done", "problems", "zoom")
         return kotlinx.serialization.json.JsonObject(migrated)
     }
+}
+
+/**
+ * [AppSettings] in settings.json. A layout never changed is not written at all; in a file saved before labels went
+ * on top by default it meant labels below, so a missing "layout" reads as an empty one (labels below, see
+ * [LayoutSettingsJson]) and is now always written.
+ */
+internal object AppSettingsJson : kotlinx.serialization.json.JsonTransformingSerializer<AppSettings>(AppSettings.generatedSerializer()) {
+    private const val LAYOUT = "layout"
+
+    override fun transformSerialize(element: kotlinx.serialization.json.JsonElement) =
+        if (element is kotlinx.serialization.json.JsonObject && LAYOUT !in element)
+            kotlinx.serialization.json.JsonObject(element + (LAYOUT to kotlinx.serialization.json.JsonObject(mapOf("tiersOnTop" to kotlinx.serialization.json.JsonPrimitive(true)))))
+        else element
+
+    override fun transformDeserialize(element: kotlinx.serialization.json.JsonElement) =
+        if (element is kotlinx.serialization.json.JsonObject && LAYOUT !in element)
+            kotlinx.serialization.json.JsonObject(element + (LAYOUT to kotlinx.serialization.json.JsonObject(emptyMap())))
+        else element
 }
 
 /** Layouts that come with the app. */

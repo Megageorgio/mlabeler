@@ -118,7 +118,10 @@ object Environments {
 
     fun byId(id: String): EnvironmentEntry? = all().firstOrNull { it.id == id }
 
-    /** Applies [e], keeping the panel sizes the user dragged. */
+    /**
+     * Applies [e], keeping the panel sizes the user dragged. A built-in environment also keeps where the labels are
+     * (above or below the sound, chosen on the first start); the user's own one brings its saved layout whole.
+     */
     fun apply(s: AppSettings, e: EnvironmentEntry): AppSettings = s.copy(
         environment = e.id,
         setupDone = true,
@@ -128,7 +131,7 @@ object Environments {
         // computer doesn't take it away
         toolbar = if (Platform.isMobile) e.env.toolbar.copy(scaleButton = s.toolbar.scaleButton) else e.env.toolbar,
         edit = s.edit.copy(tools = e.env.tools),
-        layout = e.env.layout.copy(
+        layout = layoutOf(s, e).copy(
             filesWidth = s.layout.filesWidth, inspectorWidth = s.layout.inspectorWidth,
             tierHeight = s.layout.tierHeight, waveShare = s.layout.waveShare,
         ),
@@ -138,9 +141,13 @@ object Environments {
     fun matches(s: AppSettings, e: EnvironmentEntry): Boolean {
         val norm = { l: LayoutSettings -> l.copy(filesWidth = 0f, inspectorWidth = 0f, tierHeight = 0f, waveShare = 0f, leftCollapsed = false, rightCollapsed = false) }
         val tb = { t: ToolbarSettings -> t.copy(order = emptyList(), scaleButton = if (Platform.isMobile) null else t.scaleButton) }
-        return norm(s.layout) == norm(e.env.layout) && tb(s.toolbar) == tb(e.env.toolbar) && s.statusBar == e.env.statusBar && s.edit.tools == e.env.tools &&
+        return norm(s.layout) == norm(layoutOf(s, e)) && tb(s.toolbar) == tb(e.env.toolbar) && s.statusBar == e.env.statusBar && s.edit.tools == e.env.tools &&
             (Platform.isMobile || s.menuBar == e.env.menuBar)
     }
+
+    /** The layout [e] brings: a built-in one with the labels where [s] has them. */
+    private fun layoutOf(s: AppSettings, e: EnvironmentEntry): LayoutSettings =
+        if (e.builtIn) e.env.layout.withTiersOnTop(s.layout.labelsOnTop) else e.env.layout
 
     /** Saves the current interface as the user's environment [name] (replacing one with that name). */
     fun saveCurrent(s: AppSettings, name: String): String {
