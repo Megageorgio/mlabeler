@@ -42,6 +42,7 @@ import mlabeler.core.io.ALL_AUDIO_EXTENSIONS
 import mlabeler.core.io.Workspace
 import mlabeler.core.model.IntervalTier
 import mlabeler.core.model.LabelDoc
+import mlabeler.core.model.name
 import kotlin.math.max
 import kotlin.math.min
 
@@ -461,8 +462,8 @@ class EditorState(
 
     val labelsDirty: Boolean get() { docVersion; return history?.dirty == true }
     val dirty: Boolean get() = if (mode == Mode.Oto) oto.dirty else labelsDirty
-    val canUndo: Boolean get() { docVersion; return canUndoBrush || audioStepToUndo() != null || if (mode == Mode.Oto) oto.canUndo else history?.canUndo == true }
-    val canRedo: Boolean get() { docVersion; return canRedoBrush || audioStepToRedo() != null || if (mode == Mode.Oto) oto.canRedo else history?.canRedo == true }
+    val canUndo: Boolean get() { docVersion; return canUndoBrush || refStepToUndo() != null || audioStepToUndo() != null || if (mode == Mode.Oto) oto.canUndo else history?.canUndo == true }
+    val canRedo: Boolean get() { docVersion; return canRedoBrush || refStepToRedo() != null || audioStepToRedo() != null || if (mode == Mode.Oto) oto.canRedo else history?.canRedo == true }
 
     var selection by mutableStateOf<Selection>(Selection.None)
     var activeTier by mutableIntStateOf(0)
@@ -698,22 +699,46 @@ class EditorState(
         }
     }
 
-    /** A labelling shown next to the edited one for comparison (read-only). */
-    data class Reference(val name: String, val folder: String, val doc: LabelDoc, val range: Pair<Double, Double>? = null)
+    /** Where a comparison comes from. */
+    enum class RefKind { Folder, File, Snapshot, Model }
+
+    /**
+     * A labelling shown next to the edited one for comparison (read-only): the labels of this recording in a
+     * comparison folder ([folder]), a labels file tied to this recording ([RefKind.File], [folder] is the file), a
+     * tier moved out of the labels ([RefKind.Snapshot]) or a model's result ([RefKind.Model], for the part [range]).
+     * [key] tells it from the recording's other comparisons ("folder:", "file:", "snap:"; empty for a model's result
+     * not kept yet).
+     */
+    data class Reference(
+        val name: String, val folder: String, val doc: LabelDoc, val range: Pair<Double, Double>? = null,
+        val kind: RefKind = if (folder.isEmpty()) RefKind.Model else RefKind.Folder, val key: String = "",
+    )
+
+    /** A line of the Compare panel: where it comes from and its labels for the open recording (null: none there, or unreadable). */
+    data class CompareEntry(val key: String, val kind: RefKind, val title: String, val source: String, val ref: Reference?)
 
     var references by mutableStateOf<List<Reference>>(emptyList())
         private set
 
-    /** References hidden from the picture (still listed in the side panel): their keys, see [refKey]. */
+    /** Everything compared with the open recording, in the order of the Compare panel. */
+    var compareEntries by mutableStateOf<List<CompareEntry>>(emptyList())
+        private set
+
+    /** References hidden from the picture (still listed in the side panel): their keys, see [refKey]. Kept in .mlabeler. */
     var hiddenRefs by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    fun refKey(r: Reference) = r.folder.ifEmpty { "model:" + r.name + ":" + r.range }
+    fun refKey(r: Reference) = r.key.ifEmpty { r.folder.ifEmpty { "model:" + r.name + ":" + r.range } }
 
     fun isHidden(r: Reference) = refKey(r) in hiddenRefs
 
+    /** Hides or shows [r] in the picture: a folder for every recording, the others for this one. */
     fun setHidden(r: Reference, hidden: Boolean) {
-        hiddenRefs = if (hidden) hiddenRefs + refKey(r) else hiddenRefs - refKey(r)
+        val key = refKey(r)
+        hiddenRefs = if (hidden) hiddenRefs + key else hiddenRefs - key
+        val id = item?.id ?: return
+        if (r.kind == RefKind.Folder) workspace.updateState { s -> s.copy(compareHidden = (s.compareHidden - r.folder).let { if (hidden) it + r.folder else it }) }
+        else if (r.key.isNotEmpty()) workspace.updateItem(id) { st -> st.copy(compareHidden = (st.compareHidden - key).let { if (hidden) it + key else it }) }
     }
 
     /** Interval tiers drawn below the edited ones: (reference index, tier). */
@@ -723,15 +748,112 @@ class EditorState(
     /** Comparison of several phoneme recognisers against these labels (Tools → Compare autolabel models). */
     val modelComparison by lazy { ModelComparison(this) }
 
-    /** Results of autolabelled parts kept for comparison (per file, not saved). */
+    /** Results of models for comparison not kept yet (by file): [loadReferences] keeps them in .mlabeler (see [addModelResult]). */
     internal val modelResults = mutableMapOf<String, List<Reference>>()
+
+    /** Snapshots' labels as they were made (by file path), so a model's confidence stays while the folder is open. */
+    private val snapshotDocs = mutableMapOf<String, LabelDoc>()
+
+    /**
+     * Keeps model result [r] of recording [id] for comparison (a snapshot in .mlabeler, so it is there after a
+     * restart); [replace]: in place of the earlier result of the same model.
+     */
+    fun addModelResult(id: String, r: Reference, replace: Boolean = false) {
+        val s = workspace.writeSnapshot(id, r.name, r.doc, model = true, range = r.range)
+        snapshotDocs[workspace.snapshotPath(id, s)] = r.doc
+        val old = if (replace) workspace.itemState(id).snapshots.filter { it.model && it.name == r.name } else emptyList()
+        for (o in old) runCatching { workspace.fs.delete(workspace.snapshotPath(id, o)) }
+        workspace.updateItem(id) { st -> st.copy(snapshots = st.snapshots - old.toSet() + s) }
+        if (id == item?.id) loadReferences()
+    }
 
     fun loadReferences() {
         val it = item
         val dur = duration
-        references = if (it == null) emptyList() else workspace.state.compareFolders.mapNotNull { dir ->
-            workspace.readLabelsIn(dir, it.name, dur)?.let { d -> Reference(Paths.name(dir), dir, d) }
-        } + modelResults[it.id].orEmpty()
+        if (it == null) {
+            compareEntries = emptyList(); references = emptyList(); hiddenRefs = emptySet(); hiddenTiers = emptySet()
+            return
+        }
+        modelResults.remove(it.id)?.forEach { r -> runCatching { addModelResult(it.id, r) } }
+        val st = workspace.itemState(it.id)
+        val folders = workspace.state.compareFolders.filter { d -> d !in st.compareDropped }.map { dir ->
+            val key = "folder:$dir"
+            CompareEntry(key, RefKind.Folder, Paths.name(dir), dir,
+                workspace.readLabelsIn(dir, it.name, dur)?.let { d -> Reference(Paths.name(dir), dir, d, kind = RefKind.Folder, key = key) })
+        }
+        val files = st.compareFiles.map { stored ->
+            val path = workspace.resolvePath(stored)
+            val key = "file:$stored"
+            CompareEntry(key, RefKind.File, Paths.name(path), path,
+                runCatching { workspace.readLabelsFile(path, dur, it.name) }.getOrNull()?.let { d -> Reference(Paths.name(path), path, d, kind = RefKind.File, key = key) })
+        }
+        val snaps = st.snapshots.map { s ->
+            val key = "snap:" + s.file
+            val kind = if (s.model) RefKind.Model else RefKind.Snapshot
+            val path = workspace.snapshotPath(it.id, s)
+            val range = if (s.start != null && s.end != null) s.start!! to s.end!! else null
+            CompareEntry(key, kind, s.name, path, (snapshotDocs[path] ?: workspace.readSnapshot(it.id, s))?.let { d -> Reference(s.name, "", d, range, kind, key) })
+        }
+        compareEntries = folders + files + snaps
+        references = compareEntries.mapNotNull { e -> e.ref }
+        hiddenRefs = (workspace.state.compareHidden.map { d -> "folder:$d" } + st.compareHidden).toSet()
+        hiddenTiers = st.hiddenTiers.toSet()
+        keepActiveTierShown()
+    }
+
+    // ---------- tiers hidden from the picture ----------
+
+    /** Names of the open recording's tiers that are not drawn (the eye in the Tiers panel); kept in .mlabeler. */
+    var hiddenTiers by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    /** Indices of the hidden tiers, ascending (none when that would be all of them). */
+    val hiddenTierIndices: List<Int> get() {
+        val names = hiddenTiers
+        if (names.isEmpty() || mode == Mode.Oto) return emptyList()
+        val d = settledDoc ?: return emptyList()
+        return d.tiers.indices.filter { d.tiers[it].name in names }.takeIf { it.size < d.tiers.size } ?: emptyList()
+    }
+
+    fun isTierHidden(k: Int): Boolean = k in hiddenTierIndices
+
+    /**
+     * Hides tier [k] from the picture (or shows it again): it gets no lane and moving between tiers passes it by;
+     * the last shown tier can't be hidden. Hidden by name, for this recording.
+     */
+    fun setTierHidden(k: Int, hidden: Boolean) {
+        val d = committed ?: return
+        val name = d.tiers.getOrNull(k)?.name ?: return
+        if (hidden && d.tiers.indices.none { it != k && d.tiers[it].name !in hiddenTiers && d.tiers[it].name != name }) return
+        hiddenTiers = if (hidden) hiddenTiers + name else hiddenTiers - name
+        item?.id?.let { id -> workspace.updateItem(id) { st -> st.copy(hiddenTiers = hiddenTiers.toList()) } }
+        keepActiveTierShown()
+        docVersion++
+    }
+
+    /** A tier keeps its hidden mark when renamed. */
+    fun renameHiddenTier(old: String, new: String) {
+        if (old !in hiddenTiers || old == new) return
+        hiddenTiers = hiddenTiers - old + new
+        item?.id?.let { id -> workspace.updateItem(id) { st -> st.copy(hiddenTiers = hiddenTiers.toList()) } }
+    }
+
+    /** The active tier (and the selection) move off a hidden tier to the nearest shown one. */
+    private fun keepActiveTierShown() {
+        val hidden = hiddenTierIndices
+        val d = settledDoc ?: return
+        val sel = selection
+        val selTier = when (sel) {
+            is Selection.Interval -> sel.ref.tier
+            is Selection.Bound -> sel.ref.tier
+            is Selection.Note -> sel.tier
+            Selection.None -> -1
+        }
+        if (selTier in hidden) selection = Selection.None
+        if (activeTier !in hidden) return
+        val shown = d.tiers.indices.filter { it !in hidden }
+        activeTier = shown.filter { d.tiers[it] is IntervalTier }.minByOrNull { kotlin.math.abs(it - activeTier) }
+            ?: shown.minByOrNull { kotlin.math.abs(it - activeTier) } ?: 0
     }
 
     /** The place [goToDifference] went to last. */
@@ -763,20 +885,63 @@ class EditorState(
     }
 
     /**
-     * Removes model result [r] from the comparison; with [offerBack] (the ✕ of the Compare panel) the message about
-     * it has a button that puts it back where it was.
+     * Removes model result [r] from the comparison (one undo step); with [offerBack] (the ✕ of the Compare panel)
+     * the message about it has a button that puts it back where it was.
      */
-    fun dropModelResult(r: Reference, offerBack: Boolean = false) {
+    fun dropModelResult(r: Reference, offerBack: Boolean = false) = removeComparison(refKey(r), offerBack)
+
+    /**
+     * Takes comparison [key] away (one undo step): a folder for every recording, a file or a snapshot for this one.
+     * With [offerBack] the message about it has a button that puts it back where it was.
+     */
+    fun removeComparison(key: String, offerBack: Boolean = true) {
         val id = item?.id ?: return
-        val list = modelResults[id].orEmpty()
-        val at = list.indexOf(r)
-        modelResults[id] = list - r
-        loadReferences()
-        if (offerBack && at >= 0) app.message(compareRemovedT.format(r.name), action = bringBackT()) {
-            val now = modelResults[id].orEmpty()
-            if (r !in now) modelResults[id] = now.toMutableList().apply { add(at.coerceAtMost(size), r) }
-            if (item?.id == id) loadReferences()
+        val e = compareEntries.firstOrNull { it.key == key } ?: return
+        when (e.kind) {
+            RefKind.Folder -> removeCompareFolder(e.source)
+            RefKind.File -> {
+                val stored = key.removePrefix("file:")
+                val at = workspace.itemState(id).compareFiles.indexOf(stored)
+                refAction { workspace.updateItem(id) { st -> st.copy(compareFiles = st.compareFiles - stored) } }
+                if (offerBack && at >= 0) app.message(compareRemovedT.format(e.title), action = bringBackT()) {
+                    changeComparison(id) {
+                        workspace.updateItem(id) { st -> if (stored in st.compareFiles) st else st.copy(compareFiles = st.compareFiles.toMutableList().apply { add(at.coerceAtMost(size), stored) }) }
+                    }
+                }
+            }
+            RefKind.Snapshot, RefKind.Model -> {
+                val list = workspace.itemState(id).snapshots
+                val s = list.firstOrNull { "snap:" + it.file == key } ?: return
+                val at = list.indexOf(s)
+                val path = workspace.snapshotPath(id, s)
+                val bytes = runCatching { workspace.fs.read(path) }.getOrNull()
+                val kept = snapshotDocs[path]
+                refAction { dropSnapshot(id, s) }
+                if (offerBack && bytes != null) app.message(compareRemovedT.format(e.title), action = bringBackT()) {
+                    changeComparison(id) {
+                        if (workspace.itemState(id).snapshots.none { it.file == s.file }) {
+                            workspace.fs.mkdirs(Paths.parent(path))
+                            workspace.fs.write(path, bytes)
+                            kept?.let { snapshotDocs[path] = it }
+                            workspace.updateItem(id) { st -> st.copy(snapshots = st.snapshots.toMutableList().apply { add(at.coerceAtMost(size), s) }) }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    /** Snapshot [s] of recording [id] is no longer compared: its file goes. */
+    private fun dropSnapshot(id: String, s: mlabeler.core.io.CompareSnapshot) {
+        val path = workspace.snapshotPath(id, s)
+        runCatching { workspace.fs.delete(path) }
+        snapshotDocs.remove(path)
+        workspace.updateItem(id) { st -> st.copy(snapshots = st.snapshots.filter { it.file != s.file }) }
+    }
+
+    /** [change] of the comparison of recording [id]: one undo step when it is open, else just done. */
+    private fun changeComparison(id: String, change: () -> Unit) {
+        if (item?.id == id) refAction { change() } else change()
     }
 
     // ---------- autolabel through the toolkit ----------
@@ -827,12 +992,12 @@ class EditorState(
     /** 0..1 while the toolkit works on a job, null when unknown. */
     var toolkitProgress by mutableStateOf<Double?>(null)
     /** Model results (comparison tiers) of the open file. */
-    val modelReferences: List<Reference> get() = references.filter { it.folder.isEmpty() }
+    val modelReferences: List<Reference> get() = references.filter { it.kind == RefKind.Model }
 
-    /** Puts a model's result into the labels and removes it from the comparison. */
+    /** Puts a model's result into the labels in place of the matching tier and removes it from the comparison (one undo step). */
     fun acceptModelResult(r: Reference) {
-        takeReference(r)
-        dropModelResult(r)
+        val before = committed
+        if (refAction(labels = { d -> withReference(d, r) }) { id -> dropSource(id, r) }) showChanges(before, committed)
     }
     var toolkitJob: Job? = null
     /** Coroutine scope of this folder (background work that stops when the folder closes). */
@@ -896,35 +1061,255 @@ class EditorState(
         toolkitProgress = null
     }
 
+    /** Compares the labels with those of the same names in [dir] (for every recording); one undo step. */
     fun addCompareFolder(dir: String) {
-        workspace.updateState { s -> s.copy(compareFolders = (s.compareFolders - dir) + dir) }
-        loadReferences()
+        val id = item?.id
+        val change = {
+            workspace.updateState { s -> s.copy(compareFolders = (s.compareFolders - dir) + dir) }
+            // taken out for this recording before (made its tiers): back in
+            if (id != null && dir in workspace.itemState(id).compareDropped) workspace.updateItem(id) { st -> st.copy(compareDropped = st.compareDropped - dir) }
+        }
+        if (id == null) { change(); loadReferences() } else refAction { change() }
     }
 
-    /** Takes [dir] off the comparison; the message about it has a button that puts it back where it was. */
+    /** Takes [dir] off the comparison (one undo step); the message about it has a button that puts it back where it was. */
     fun removeCompareFolder(dir: String) {
         val at = workspace.state.compareFolders.indexOf(dir)
-        workspace.updateState { s -> s.copy(compareFolders = s.compareFolders - dir) }
-        loadReferences()
+        val id = item?.id
+        val change = { workspace.updateState { s -> s.copy(compareFolders = s.compareFolders - dir) } }
+        if (id == null) { change(); loadReferences() } else refAction { change() }
         if (at >= 0) app.message(compareRemovedT.format(Paths.name(dir)), action = bringBackT()) {
-            workspace.updateState { s ->
-                if (dir in s.compareFolders) s else s.copy(compareFolders = s.compareFolders.toMutableList().apply { add(at.coerceAtMost(size), dir) })
+            val back = {
+                workspace.updateState { s ->
+                    if (dir in s.compareFolders) s else s.copy(compareFolders = s.compareFolders.toMutableList().apply { add(at.coerceAtMost(size), dir) })
+                }
             }
-            loadReferences()
+            val now = item?.id
+            if (now == null) { back(); loadReferences() } else refAction { back() }
         }
     }
 
-    /** Replaces the matching tier with the reference's (undoable). */
+    /**
+     * Compares the labels with the labels file [path] (any format the labels can be in), for the open recording only;
+     * one undo step. False (and a message) when it can't be read.
+     */
+    fun addCompareFile(path: String): Boolean {
+        val it = item ?: return false
+        val read = runCatching { workspace.readLabelsFile(path, duration, it.name) }
+        if (read.isFailure) {
+            app.message(compareFileUnreadableT.format(Paths.name(path), read.exceptionOrNull()?.message ?: ""), error = true)
+            return false
+        }
+        val stored = workspace.storedPath(path)
+        return refAction { id -> workspace.updateItem(id) { st -> st.copy(compareFiles = (st.compareFiles - stored) + stored) } }
+    }
+
+    /** Replaces the matching tier with the reference's (undoable); the reference stays. */
     fun takeReference(r: Reference) {
-        updateDocShowingChanges { d ->
+        updateDocShowingChanges { d -> withReference(d, r) }
+    }
+
+    /** [d] with the tiers of [r] in place of the tiers of the same name (else the phoneme tier); a model's result only over its part. */
+    private fun withReference(d: LabelDoc, r: Reference): LabelDoc {
+        var out = d
+        for (t in r.doc.tiers.filterIsInstance<IntervalTier>()) {
+            val k = out.tierIndex(t.name).takeIf { it >= 0 } ?: out.phonemeTierIndex()
+            val cur = out.tiers[k] as? IntervalTier ?: continue
+            val rg = r.range
+            out = out.replace(k, if (rg != null) mlabeler.core.edit.RangeEdits.replace(cur, rg.first, rg.second, t) else t.copy(name = cur.name))
+        }
+        return out
+    }
+
+    /**
+     * Moves tier [k] out of the labels into the comparison (kept in .mlabeler as a snapshot, read-only there); one
+     * undo step. Only interval tiers, and never the last tier.
+     */
+    fun tierToReference(k: Int): Boolean {
+        val d = committed ?: return false
+        val t = d.tiers.getOrNull(k) as? IntervalTier ?: return false
+        if (d.tiers.size < 2) return false
+        val active = activeTier
+        val moved = refAction(labels = { x -> Edits.removeTier(x, k) }) { id ->
+            val one = LabelDoc(listOf(t))
+            val s = workspace.writeSnapshot(id, t.name, one)
+            snapshotDocs[workspace.snapshotPath(id, s)] = one
+            workspace.updateItem(id) { st -> st.copy(snapshots = st.snapshots + s) }
+        }
+        if (moved) {
+            activeTier = if (active > k) active - 1 else if (active == k) (committed?.phonemeTierIndex() ?: 0) else active
+            keepActiveTierShown()
+        }
+        return moved
+    }
+
+    /**
+     * Moves comparison [r] into the labels as new tiers at the end (one undo step), named "<tier> (<source>)" when
+     * the name is taken; a model's result is empty outside its part. Its source is no longer compared: a folder for
+     * this recording only, a file or a snapshot altogether.
+     */
+    fun referenceToTier(r: Reference): Boolean {
+        val add = r.doc.tiers.filterIsInstance<IntervalTier>()
+        if (add.isEmpty() || committed == null) return false
+        val before = committed
+        val first = committed?.tiers?.size ?: 0
+        val moved = refAction(labels = { d ->
             var out = d
-            for (t in r.doc.tiers.filterIsInstance<IntervalTier>()) {
-                val k = out.tierIndex(t.name).takeIf { it >= 0 } ?: out.phonemeTierIndex()
-                val cur = out.tiers[k] as? IntervalTier ?: continue
+            val dur = maxOf(duration, d.end)
+            for (t in add) {
+                var name = if (out.tierIndex(t.name) >= 0) "${t.name} (${r.name})" else t.name
+                val base = name
+                var n = 2
+                while (out.tierIndex(name) >= 0) name = "$base ${n++}"
                 val rg = r.range
-                out = out.replace(k, if (rg != null) mlabeler.core.edit.RangeEdits.replace(cur, rg.first, rg.second, t) else t.copy(name = cur.name))
+                val tier = if (rg != null) mlabeler.core.edit.RangeEdits.replace(IntervalTier.empty(name, dur), rg.first, rg.second, t)
+                    else Edits.fitToDuration(LabelDoc(listOf(t.copy(name = name))), dur).tiers.single() as IntervalTier
+                out = out.copy(tiers = out.tiers + tier)
             }
             out
+        }) { id -> dropSource(id, r) }
+        if (moved) {
+            activeTier = first
+            showChanges(before, committed)
+        }
+        return moved
+    }
+
+    /** [r] is no longer compared with recording [id]: a folder for it only, a file or a snapshot altogether. */
+    private fun dropSource(id: String, r: Reference) {
+        when (r.kind) {
+            RefKind.Folder -> workspace.updateItem(id) { st -> st.copy(compareDropped = (st.compareDropped - r.folder) + r.folder) }
+            RefKind.File -> { val stored = r.key.removePrefix("file:"); workspace.updateItem(id) { st -> st.copy(compareFiles = st.compareFiles - stored) } }
+            RefKind.Snapshot, RefKind.Model -> workspace.itemState(id).snapshots.firstOrNull { "snap:" + it.file == r.key }?.let { dropSnapshot(id, it) }
+        }
+    }
+
+    /** Removes tier [k] (one undo step); the message about it has a button that puts it back. */
+    fun removeTier(k: Int) {
+        val d = committed ?: return
+        val t = d.tiers.getOrNull(k) ?: return
+        if (d.tiers.size < 2) return
+        val id = item?.id
+        updateDoc { x -> Edits.removeTier(x, k) }
+        if (activeTier > k) activeTier-- else if (activeTier == k) activeTier = committed?.phonemeTierIndex() ?: 0
+        keepActiveTierShown()
+        app.message(tierRemovedT.format(t.name), action = bringBackT()) {
+            val now = committed
+            if (item?.id == id && now != null && t !in now.tiers) {
+                updateDoc { x -> x.copy(tiers = x.tiers.toMutableList().apply { add(k.coerceAtMost(size), t) }) }
+                activeTier = k.coerceAtMost((committed?.tiers?.size ?: 1) - 1)
+            }
+        }
+    }
+
+    // ---------- changes of the comparison, undone with Ctrl+Z in order with label changes ----------
+
+    /** What a change of the comparison touches: the folders, this recording's files and snapshots (their bytes too). */
+    private class RefShot(
+        val folders: List<String>, val files: List<String>, val dropped: List<String>,
+        val snapshots: List<mlabeler.core.io.CompareSnapshot>, val bytes: Map<String, ByteArray>, val docs: Map<String, LabelDoc>,
+    )
+
+    /**
+     * A change of the comparison of recording [id]: before and after, whether labels were changed with it, the label
+     * version right after it and the last audio step then (the step is next to undo only while the labels are still
+     * at that version and no audio step came after it), as [AudioStep] does.
+     */
+    private class RefStep(val id: String, val before: RefShot, val after: RefShot, val labels: Boolean, var version: Long, val audioTop: Any?)
+    private val refUndo = ArrayDeque<RefStep>()
+    private val refRedo = ArrayDeque<RefStep>()
+
+    private fun refShot(id: String): RefShot {
+        val st = workspace.itemState(id)
+        val paths = st.snapshots.map { workspace.snapshotPath(id, it) }
+        return RefShot(workspace.state.compareFolders, st.compareFiles, st.compareDropped, st.snapshots,
+            paths.mapNotNull { p -> runCatching { p to workspace.fs.read(p) }.getOrNull() }.toMap(),
+            paths.mapNotNull { p -> snapshotDocs[p]?.let { p to it } }.toMap())
+    }
+
+    private fun applyShot(id: String, s: RefShot) {
+        for (o in workspace.itemState(id).snapshots) {
+            val p = workspace.snapshotPath(id, o)
+            if (p !in s.bytes) { runCatching { workspace.fs.delete(p) }; snapshotDocs.remove(p) }
+        }
+        for ((p, b) in s.bytes) {
+            val same = runCatching { workspace.fs.exists(p) && workspace.fs.read(p).contentEquals(b) }.getOrDefault(false)
+            if (!same) { workspace.fs.mkdirs(Paths.parent(p)); workspace.fs.write(p, b) }
+        }
+        snapshotDocs.putAll(s.docs)
+        workspace.updateState { w ->
+            val st = w.items[id] ?: mlabeler.core.io.ItemState()
+            w.copy(compareFolders = s.folders, items = w.items + (id to st.copy(compareFiles = s.files, compareDropped = s.dropped, snapshots = s.snapshots)))
+        }
+    }
+
+    /**
+     * Changes the comparison of the open recording ([change], given its id) and, when given, its labels ([labels])
+     * as one undo step. False when nothing was done (no recording, or the labels can't be changed now).
+     */
+    private fun refAction(labels: ((LabelDoc) -> LabelDoc)? = null, change: (String) -> Unit): Boolean {
+        val id = item?.id ?: return false
+        val before = refShot(id)
+        val v0 = history?.version
+        if (labels != null) {
+            val d = committed ?: return false
+            val nd = labels(d)
+            // the labels already were that way: only the comparison changes
+            if (nd != d) {
+                commit(nd)
+                if (history?.version == v0) return false
+                fixSelection()
+            }
+        }
+        change(id)
+        refRedo.clear()
+        refUndo.addLast(RefStep(id, before, refShot(id), history?.version != v0, history?.version ?: 0, audioUndo.lastOrNull()))
+        while (refUndo.size > 100) refUndo.removeFirst()
+        loadReferences()
+        docVersion++
+        return true
+    }
+
+    private fun refStepToUndo(): RefStep? = refUndo.lastOrNull()?.takeIf {
+        mode != Mode.Oto && it.id == item?.id && it.version == (history?.version ?: 0) && it.audioTop === audioUndo.lastOrNull()
+    }
+    private fun refStepToRedo(): RefStep? = refRedo.lastOrNull()?.takeIf {
+        mode != Mode.Oto && it.id == item?.id && it.version == (history?.version ?: 0) && it.audioTop === audioUndo.lastOrNull()
+    }
+
+    private fun undoRef(): Boolean {
+        val s = refStepToUndo() ?: return false
+        refUndo.removeLast()
+        applyShot(s.id, s.before)
+        stepLabels(s.labels, undo = true)
+        s.version = history?.version ?: 0
+        refRedo.addLast(s)
+        loadReferences()
+        docVersion++
+        return true
+    }
+
+    private fun redoRef(): Boolean {
+        val s = refStepToRedo() ?: return false
+        refRedo.removeLast()
+        applyShot(s.id, s.after)
+        stepLabels(s.labels, undo = false)
+        s.version = history?.version ?: 0
+        refUndo.addLast(s)
+        loadReferences()
+        docVersion++
+        return true
+    }
+
+    private fun stepLabels(labels: Boolean, undo: Boolean) {
+        val h = history ?: return
+        if (!labels) return
+        val before = committed
+        if (if (undo) h.undo() else h.redo()) {
+            committed = h.current
+            showChanges(before, committed)
+            fixSelection()
+            docChanged()
         }
     }
 
@@ -1376,6 +1761,7 @@ class EditorState(
         labelMtime.remove(old.id)
         new.labelPath?.let { p -> labelMtime[new.id] = runCatching { workspace.fs.lastModified(p) }.getOrDefault(0L) }
         modelResults.remove(old.id)?.let { modelResults[new.id] = it }
+        runCatching { workspace.moveItemFiles(old.id, new.id) }
         audioStamps.remove(old.id)?.let { audioStamps[new.id] = it }
         if (old.id in pickedFiles) pickedFiles = pickedFiles - old.id + new.id
         for ((from, to) in listOf(f0Path(old.id) to f0Path(new.id), gainPath(old.id) to gainPath(new.id))) runCatching {
@@ -1896,6 +2282,7 @@ class EditorState(
         lastEdit = now()
         val h = history ?: return
         audioRedo.clear()
+        refRedo.clear()
         h.push(newDoc)
         committed = h.current
         dragDoc = null
@@ -1957,6 +2344,7 @@ class EditorState(
         // brush strokes not yet applied to the sound go first, one by one
         if (undoBrushStroke()) return
         if (maskRedo.isNotEmpty()) { maskRedo.clear(); maskVersion++ }
+        if (runCatching { undoRef() }.getOrElse { app.message(it.message ?: it.toString(), error = true); true }) return
         if (runCatching { undoAudio() }.getOrElse { app.message(it.message ?: it.toString(), error = true); true }) return
         if (mode == Mode.Oto) return oto.undo()
         val h = history ?: return
@@ -1971,6 +2359,7 @@ class EditorState(
 
     fun redo() {
         if (redoBrushStroke()) return
+        if (runCatching { redoRef() }.getOrElse { app.message(it.message ?: it.toString(), error = true); true }) return
         if (runCatching { redoAudio() }.getOrElse { app.message(it.message ?: it.toString(), error = true); true }) return
         if (mode == Mode.Oto) return oto.redo()
         val h = history ?: return
@@ -2230,9 +2619,10 @@ class EditorState(
         val d = doc ?: return
         val time = selectionTime() ?: cursor ?: (viewStart + visibleDuration / 2)
         var k = activeTier
+        val hidden = hiddenTierIndices
         do {
             k += delta
-        } while (k in d.tiers.indices && d.tiers[k] !is IntervalTier)
+        } while (k in d.tiers.indices && (d.tiers[k] !is IntervalTier || k in hidden))
         if (k !in d.tiers.indices) return
         val t = d.tiers[k] as IntervalTier
         if (selection is Selection.Bound) selectBound(BoundRef(k, t.nearestBound(time)), reveal = false)
@@ -3166,6 +3556,8 @@ private val recoveredT = L("{0} is no longer in the folder; its unsaved labels w
     "{0} больше нет в папке; несохранённая разметка сохранена в {1}")
 private val compareRemovedT = L("Comparison removed: {0}", "Сравнение убрано: {0}")
 private val bringBackT = L("Bring back", "Вернуть")
+private val tierRemovedT = L("Tier removed: {0}", "Слой удалён: {0}")
+private val compareFileUnreadableT = L("Can't compare with {0}: {1}", "Не удалось сравнить с {0}: {1}")
 private val badMergeNameT = mlabeler.app.i18n.L("the name is empty or has characters a file name can't have", "имя пустое или в нём есть недопустимые символы")
 private val trashedT = mlabeler.app.i18n.L("{0} was moved to {1}", "{0} перемещён в {1}")
 private val fileOpFailedT = mlabeler.app.i18n.L("The operation failed: {0}", "Не удалось выполнить: {0}")

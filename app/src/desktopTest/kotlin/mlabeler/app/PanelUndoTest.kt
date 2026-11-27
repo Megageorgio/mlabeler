@@ -97,13 +97,17 @@ class PanelUndoTest {
             val r2 = EditorState.Reference("model 2", "", doc())
             ed.modelResults[id] = listOf(r1, r2)
             ed.loadReferences()
-            ed.dropModelResult(r1, offerBack = true)
-            assertEquals(listOf(r2), ed.modelReferences)
+            // the results are kept in .mlabeler as snapshots: compared by name and part
+            fun shown() = ed.modelReferences.map { it.name to it.range }
+            assertEquals(listOf(r1.name to r1.range, r2.name to r2.range), shown())
+            ed.dropModelResult(ed.modelReferences.first(), offerBack = true)
+            assertEquals(listOf(r2.name to r2.range), shown())
             app.messageAction()
-            assertEquals(listOf(r1, r2), ed.modelReferences, "the model result (with its part) did not come back in its place")
+            assertEquals(listOf(r1.name to r1.range, r2.name to r2.range), shown(), "the model result (with its part) did not come back in its place")
             // taking a result into the labels removes it without offering it back
             app.dismissMessage()
-            ed.acceptModelResult(r2)
+            ed.acceptModelResult(ed.modelReferences.last())
+            assertEquals(listOf(r1.name to r1.range), shown())
             assertNull(app.message?.action)
         }
     }

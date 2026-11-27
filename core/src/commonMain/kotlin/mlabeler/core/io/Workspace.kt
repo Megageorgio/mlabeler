@@ -9,6 +9,7 @@ import mlabeler.core.format.HtkLab
 import mlabeler.core.format.LabelFormat
 import mlabeler.core.format.TextGridFormat
 import mlabeler.core.model.LabelDoc
+import mlabeler.core.model.name
 
 val ALL_AUDIO_EXTENSIONS = setOf("wav", "flac", "mp3", "ogg", "m4a", "aac", "opus", "aif", "aiff")
 
@@ -30,7 +31,29 @@ data class ItemState(
     val pixelsPerSecond: Double = 0.0,
     /** Time spent labelling this recording, ms: only while the user was doing something (see the app's WorkTimer). */
     val workMs: Long = 0,
+    /** Labels files shown for comparison with this recording only (inside the folder: relative to it, with "/"). */
+    val compareFiles: List<String> = emptyList(),
+    /** Comparison folders taken out for this recording (their labels became its tiers); absolute, as in compareFolders. */
+    val compareDropped: List<String> = emptyList(),
+    /** Comparisons of this recording hidden from the picture (keys: "file:<path>", "snap:<file>"). */
+    val compareHidden: List<String> = emptyList(),
+    /** Labels kept in .mlabeler/compare for comparison: tiers moved there and results of models. */
+    val snapshots: List<CompareSnapshot> = emptyList(),
+    /** Names of this recording's tiers that are not drawn (the eye in the Tiers panel). */
+    val hiddenTiers: List<String> = emptyList(),
+    /**
+     * Its labels file holds one tier (lab, Audacity txt) and the others are in .mlabeler/tiers: which of them is the
+     * file's (by position); -1 = none kept there.
+     */
+    val tierInFile: Int = -1,
 )
+
+/**
+ * Labels kept for comparison as .mlabeler/compare/<recording id without its extension>/[file] (a TextGrid):
+ * a tier moved out of the labels ([model] false) or a model's result, for the part [start]..[end] when set.
+ */
+@Serializable
+data class CompareSnapshot(val file: String, val name: String, val model: Boolean = false, val start: Double? = null, val end: Double? = null)
 
 @Serializable
 data class WorkspaceState(
@@ -42,6 +65,8 @@ data class WorkspaceState(
     val labelFolders: List<String> = emptyList(),
     /** Folders (absolute) whose labels are shown next to these for comparison. */
     val compareFolders: List<String> = emptyList(),
+    /** Comparison folders hidden from the picture (for every recording). */
+    val compareHidden: List<String> = emptyList(),
     /** What is labelled in this folder: "labels" (lab/TextGrid tiers) or "oto"; null = detect. */
     val kind: String? = null,
     /** Phoneme dictionary used to group phonemes into notes ("" = guess from letters). */
@@ -207,20 +232,146 @@ class Workspace(val root: String, val fs: FileSystem = PlatformFs) {
     /** Reads labels of [item]; files without labels get one empty phoneme tier. */
     fun readLabels(item: Item, duration: Double): LabelDoc {
         val path = item.labelPath ?: return LabelDoc.empty(duration)
-        val text = decodeGuess(fs.read(path), "UTF-8").first
-        val doc = when (item.labelFormat) {
-            LabelFormat.TextGrid -> TextGridFormat.read(text)
-            LabelFormat.Lab -> if (text.isBlank()) LabelDoc.empty(duration) else HtkLab.read(text, duration = duration)
-            LabelFormat.Audacity -> AudacityLabels.read(text, "phones", duration)
-            LabelFormat.Ds -> mlabeler.core.format.DsFile.read(text, duration)
-            LabelFormat.DsCsv -> csvRows[path]?.firstOrNull { it.name == item.name }?.doc ?: LabelDoc.empty(duration)
-            LabelFormat.Seg -> segWithUnits(path, mlabeler.core.format.SegFile.read(text, duration))
-            LabelFormat.Inf -> mlabeler.core.format.NiaoNiao.toDoc(mlabeler.core.format.NiaoNiao.read(text), wavRate(item.audioPath) ?: mlabeler.core.format.NiaoNiao.SAMPLE_RATE,
-                duration.takeIf { it > 0 })
-            null -> throw FormatException("Unknown label format")
-        }
-        return Edits.fitToDuration(doc, duration)
+        val fmt = item.labelFormat ?: throw FormatException("Unknown label format")
+        val doc = if (fmt == LabelFormat.DsCsv) csvRows[path]?.firstOrNull { it.name == item.name }?.doc ?: LabelDoc.empty(duration)
+            else decode(fmt, path, decodeGuess(fs.read(path), "UTF-8").first, duration, item.audioPath, item.name)
+        return Edits.fitToDuration(withKeptTiers(item.id, fmt, doc), duration)
     }
+
+    /**
+     * Labels in the file [path], in any format [readLabels] knows, told by its extension (a .lab must have times, a
+     * .txt must be Audacity labels; of a transcriptions.csv the row [name], else its only row).
+     */
+    fun readLabelsFile(path: String, duration: Double, name: String = Paths.stem(path)): LabelDoc {
+        val fmt = LabelFormat.byExtension(Paths.ext(path)) ?: throw FormatException("Not a labels file: " + Paths.name(path))
+        val text = decodeGuess(fs.read(path), "UTF-8").first
+        val known = text.isBlank() || when (fmt) {
+            LabelFormat.Lab -> HtkLab.isTimed(text)
+            LabelFormat.Audacity -> AudacityLabels.looksLike(text)
+            LabelFormat.Seg -> mlabeler.core.format.SegFile.looksLike(text)
+            LabelFormat.Inf -> mlabeler.core.format.NiaoNiao.looksLike(text)
+            else -> true
+        }
+        if (!known) throw FormatException("Not ${fmt.title}: " + Paths.name(path))
+        if (text.isBlank() && fmt != LabelFormat.TextGrid && fmt != LabelFormat.Ds) return LabelDoc.empty(duration)
+        return Edits.fitToDuration(decode(fmt, path, text, duration, Paths.withExt(path, "wav"), name), duration)
+    }
+
+    private fun decode(fmt: LabelFormat, path: String, text: String, duration: Double, audioPath: String, name: String): LabelDoc = when (fmt) {
+        LabelFormat.TextGrid -> TextGridFormat.read(text)
+        LabelFormat.Lab -> if (text.isBlank()) LabelDoc.empty(duration) else HtkLab.read(text, duration = duration)
+        LabelFormat.Audacity -> AudacityLabels.read(text, "phones", duration)
+        LabelFormat.Ds -> mlabeler.core.format.DsFile.read(text, duration)
+        LabelFormat.DsCsv -> mlabeler.core.format.DsCsv.read(text).let { rows -> rows.firstOrNull { it.name == name } ?: rows.singleOrNull() }?.doc
+            ?: throw FormatException("No row \"$name\" in " + Paths.name(path))
+        LabelFormat.Seg -> segWithUnits(path, mlabeler.core.format.SegFile.read(text, duration))
+        LabelFormat.Inf -> mlabeler.core.format.NiaoNiao.toDoc(mlabeler.core.format.NiaoNiao.read(text), wavRate(audioPath) ?: mlabeler.core.format.NiaoNiao.SAMPLE_RATE,
+            duration.takeIf { it > 0 })
+    }
+
+    // ---------- what .mlabeler keeps for a recording ----------
+
+    /** Formats whose files hold one tier: the other tiers of the labels are kept in [tiersPath]. */
+    private fun oneTier(fmt: LabelFormat?) = fmt == LabelFormat.Lab || fmt == LabelFormat.Audacity
+
+    /** .mlabeler/[folder]/<recording [id], with its extension>, folder by folder. */
+    private fun metaPath(folder: String, id: String): String =
+        id.split('/', '\\').filter { it.isNotEmpty() }.fold(Paths.join(metaDir, folder)) { dir, part -> Paths.join(dir, part) }
+
+    /**
+     * .mlabeler/tiers/<recording id>.TextGrid: all tiers of a recording whose labels file holds one (lab, Audacity
+     * txt), in their order; [ItemState.tierInFile] tells which one is the file's.
+     */
+    fun tiersPath(id: String) = metaPath("tiers", id) + ".TextGrid"
+
+    /** .mlabeler/compare/<recording id>/: its snapshots ([CompareSnapshot]). */
+    fun compareDir(id: String) = metaPath("compare", id)
+
+    /** The labels of a one-tier file with the other tiers kept beside it put back: the file's own from the file. */
+    private fun withKeptTiers(id: String, fmt: LabelFormat, doc: LabelDoc): LabelDoc {
+        if (!oneTier(fmt)) return doc
+        val path = tiersPath(id)
+        if (!fs.exists(path)) return doc
+        val kept = runCatching { TextGridFormat.read(decodeGuess(fs.read(path), "UTF-8").first) }.getOrNull() ?: return doc
+        val k = itemState(id).tierInFile.takeIf { it in kept.tiers.indices } ?: kept.phonemeTierIndex()
+        val own = doc.tiers.singleOrNull() ?: return doc
+        if (k !in kept.tiers.indices || kept.tiers.size < 2) return doc
+        return LabelDoc(kept.tiers.toMutableList().also { it[k] = own.renamed(kept.tiers[k].name) })
+    }
+
+    /** After writing [doc] in [fmt]: tiers its file can't hold are kept in [tiersPath] (and that goes when none are). */
+    private fun keepTiers(id: String, fmt: LabelFormat, doc: LabelDoc, duration: Double) {
+        val path = tiersPath(id)
+        val k = doc.phonemeTierIndex()
+        if (oneTier(fmt) && doc.tiers.size > 1 && k >= 0) {
+            fs.mkdirs(Paths.parent(path))
+            fs.write(path, TextGridFormat.write(doc, duration).encodeToByteArray())
+            if (itemState(id).tierInFile != k) updateItem(id) { it.copy(tierInFile = k) }
+        } else {
+            if (fs.exists(path)) fs.delete(path)
+            if (itemState(id).tierInFile >= 0) updateItem(id) { it.copy(tierInFile = -1) }
+        }
+    }
+
+    /**
+     * Writes [doc] as a snapshot of recording [id] called [name] (a file of its own in [compareDir]) and returns its
+     * entry; listing it in [ItemState.snapshots] is the caller's.
+     */
+    fun writeSnapshot(id: String, name: String, doc: LabelDoc, model: Boolean = false, range: Pair<Double, Double>? = null): CompareSnapshot {
+        val dir = compareDir(id)
+        val base = name.map { if (it in "/\\:*?\"<>|" || it < ' ') '_' else it }.joinToString("").trim().trimStart('.').take(60).ifEmpty { "labels" }
+        val taken = itemState(id).snapshots.mapTo(HashSet()) { it.file.lowercase() }
+        var file = "$base.TextGrid"
+        var n = 2
+        while (file.lowercase() in taken || fs.exists(Paths.join(dir, file))) file = "$base (${n++}).TextGrid"
+        fs.mkdirs(dir)
+        fs.write(Paths.join(dir, file), TextGridFormat.write(doc).encodeToByteArray())
+        return CompareSnapshot(file, name, model, range?.first, range?.second)
+    }
+
+    fun snapshotPath(id: String, s: CompareSnapshot) = Paths.join(compareDir(id), s.file)
+
+    /** The labels of snapshot [s] of recording [id] as they were kept, or null when its file is gone or broken. */
+    fun readSnapshot(id: String, s: CompareSnapshot): LabelDoc? =
+        runCatching { TextGridFormat.read(decodeGuess(fs.read(snapshotPath(id, s)), "UTF-8").first) }.getOrNull()
+
+    /** How [path], a labels file shown for comparison, is kept in [ItemState.compareFiles]: relative inside the folder. */
+    fun storedPath(path: String): String {
+        val p = path.replace('\\', '/')
+        val r = root.replace('\\', '/').trimEnd('/') + "/"
+        return if (p.startsWith(r)) p.removePrefix(r) else path
+    }
+
+    /** The file of a path kept in [ItemState.compareFiles]. */
+    fun resolvePath(stored: String): String =
+        if (stored.startsWith("/") || stored.startsWith("\\") || stored.getOrNull(1) == ':') stored
+        else stored.split('/').filter { it.isNotEmpty() }.fold(root) { dir, part -> Paths.join(dir, part) }
+
+    /**
+     * What .mlabeler keeps by the name of recording [oldId] (its snapshots, its kept tiers) now belongs to [newId]
+     * (it was renamed or moved); its entry in the state is the caller's.
+     */
+    fun moveItemFiles(oldId: String, newId: String) {
+        if (oldId == newId) return
+        val from = compareDir(oldId)
+        val to = compareDir(newId)
+        val files = runCatching { fs.list(from) }.getOrDefault(emptyList()).filter { !fs.isDirectory(it) }
+        if (files.isNotEmpty()) fs.mkdirs(to)
+        for (f in files) runCatching { move(f, Paths.join(to, Paths.name(f))) }
+        dropIfEmpty(from)
+        val tiers = tiersPath(oldId)
+        if (fs.exists(tiers)) runCatching { fs.mkdirs(Paths.parent(tiersPath(newId))); move(tiers, tiersPath(newId)) }
+    }
+
+    /** Removes folder [dir] of .mlabeler when nothing is left in it. */
+    private fun dropIfEmpty(dir: String) {
+        runCatching { if (fs.isDirectory(dir) && fs.list(dir).isEmpty()) fs.delete(dir) }
+    }
+
+    /** The files .mlabeler keeps by the name of recording [id] ([moveItemFiles]). */
+    private fun itemFiles(id: String): List<String> =
+        runCatching { fs.list(compareDir(id)) }.getOrDefault(emptyList()).filter { !fs.isDirectory(it) } +
+            listOf(tiersPath(id)).filter { fs.exists(it) }
 
     /**
      * A .seg's labels with the transitions of its .trans as a lane ([mlabeler.core.format.SegUnits.TIER]): the k-th
@@ -263,20 +414,14 @@ class Workspace(val root: String, val fs: FileSystem = PlatformFs) {
         null
     }.getOrNull()
 
-    /** Labels for [stem] in [dir] (TextGrid, lab or Audacity txt), or null. */
+    /** Labels for [stem] in [dir] (any format [readLabelsFile] reads but a csv), or null. */
     fun readLabelsIn(dir: String, stem: String, duration: Double): LabelDoc? {
-        for (ext in listOf("TextGrid", "textgrid", "lab", "txt")) {
+        for (ext in listOf("TextGrid", "textgrid", "lab", "txt", "ds", "seg", "inf")) {
             val p = Paths.join(dir, "$stem.$ext")
             if (!fs.exists(p)) continue
             val text = runCatching { decodeGuess(fs.read(p), "UTF-8").first }.getOrNull() ?: continue
-            val doc = runCatching {
-                when (ext.lowercase()) {
-                    "textgrid" -> TextGridFormat.read(text)
-                    "lab" -> if (HtkLab.isTimed(text)) HtkLab.read(text, duration = duration) else null
-                    else -> if (AudacityLabels.looksLike(text)) AudacityLabels.read(text, "phones", duration) else null
-                }
-            }.getOrNull() ?: continue
-            return Edits.fitToDuration(doc, duration)
+            if (text.isBlank()) continue
+            return runCatching { readLabelsFile(p, duration, stem) }.getOrNull() ?: continue
         }
         return null
     }
@@ -354,6 +499,7 @@ class Workspace(val root: String, val fs: FileSystem = PlatformFs) {
             }
         }
         fs.write(path, text.encodeToByteArray())
+        runCatching { keepTiers(item.id, fmt, doc, duration) }
         val updated = item.copy(labelPath = path, labelFormat = fmt)
         items = items.map { if (it.id == item.id) updated else it }
         return updated
@@ -483,9 +629,14 @@ class Workspace(val root: String, val fs: FileSystem = PlatformFs) {
         otoOf(item)?.let { path -> editOto(path) { line -> if (otoSample(line).equals(oldWav, ignoreCase = true)) newWav + line.substring(line.indexOf('=')) else line } }
         editCsvs(item) { row -> if (row == stem) newStem else row }
         val newId = relative(plan.files.first().second)
+        moveItemFiles(item.id, newId)
+        // labels files shown for comparison that were among the renamed ones are found under their new names
+        val moved = plan.files.associate { (from, to) -> storedPath(from) to storedPath(to) }
         updateState { s ->
             val st = s.items[item.id]
-            s.copy(items = if (st == null) s.items else s.items - item.id + (newId to st), lastItem = if (s.lastItem == item.id) newId else s.lastItem)
+            val items = if (st == null) s.items else s.items - item.id + (newId to st)
+            s.copy(items = items.mapValues { (_, x) -> if (x.compareFiles.none { it in moved }) x else x.copy(compareFiles = x.compareFiles.map { moved[it] ?: it }) },
+                lastItem = if (s.lastItem == item.id) newId else s.lastItem)
         }
         return scan().firstOrNull { it.id == newId }
     }
@@ -511,6 +662,9 @@ class Workspace(val root: String, val fs: FileSystem = PlatformFs) {
             copyTo(f, keep(f))
             if (!fs.delete(f)) throw IllegalStateException(Paths.name(f))
         }
+        // its snapshots and kept tiers go along (they lay in .mlabeler, so they do there too)
+        for (f in itemFiles(item.id)) runCatching { copyTo(f, keep(f)); fs.delete(f) }
+        dropIfEmpty(compareDir(item.id))
         updateState { s -> s.copy(items = s.items - item.id) }
         scan()
         return dest
@@ -565,6 +719,7 @@ class Workspace(val root: String, val fs: FileSystem = PlatformFs) {
             val tmp = "$p.nfc-$stamp"
             if (fs.rename(p, tmp) && fs.rename(tmp, to)) done++ else { fs.rename(tmp, p); failed += relative(p) }
         }
+        for (k in state.items.keys) if (nfc(k) != k) runCatching { moveItemFiles(k, nfc(k)) }
         updateState { s -> s.copy(items = s.items.mapKeys { (k, _) -> nfc(k) }, lastItem = s.lastItem?.let { nfc(it) }) }
         scan()
         return (done + otos.size) to failed

@@ -166,6 +166,8 @@ internal class Geom(
     val audioArea: Float = 0f,
     /** Lane sizes can't be changed (no grips, the lines between lanes are not grabbed). */
     val locked: Boolean = false,
+    /** Tiers hidden from the picture (ascending): they get no lane, the tiers after them move up. */
+    val hiddenTiers: List<Int> = emptyList(),
 ) {
     val tiersBottom: Float get() = tiersTop + tierH * tierCount
     val audioTop: Float get() = min(waveTop, specTop)
@@ -177,7 +179,7 @@ internal class Geom(
         if (y < ruler) return Region.Ruler
         if (!locked) for ((ly, a, b) in splits) if (abs(y - ly) < grab / 2) return Region.LaneSplit(a, b)
         if (tierCount > 0 && y >= tiersTop && y < tiersBottom) {
-            return Region.Tier(((y - tiersTop) / tierH).toInt().coerceIn(0, tierCount - 1))
+            return Region.Tier(tierInLane(((y - tiersTop) / tierH).toInt().coerceIn(0, tierCount - 1)))
         }
         if (!locked) for ((ly, a, b) in splits) if (abs(y - ly) < grab / 2) return Region.LaneSplit(a, b)
         if (y in specTop..specBottom && specBottom > specTop) return Region.Spec
@@ -187,7 +189,20 @@ internal class Geom(
         return null
     }
 
-    fun tierTop(k: Int) = tiersTop + k * tierH
+    /** Top of tier [k] (reference tiers counted on after the tiers): hidden tiers before it take no room. */
+    fun tierTop(k: Int) = tiersTop + lane(k) * tierH
+
+    /** The lane of tier [k]. */
+    fun lane(k: Int): Int = if (hiddenTiers.isEmpty()) k else k - hiddenTiers.count { it < k }
+
+    /** The tier drawn in [lane] (the inverse of [lane]). */
+    fun tierInLane(lane: Int): Int {
+        var k = lane
+        for (h in hiddenTiers) if (h <= k) k++
+        return k
+    }
+
+    fun isHidden(k: Int) = hiddenTiers.isNotEmpty() && k in hiddenTiers
 }
 
 /** Lane ids in their default order from the old switches (labels on top, spectrogram first). */
@@ -220,7 +235,7 @@ fun laneShares(l: LayoutSettings, shown: List<String>): Map<String, Float> {
     return raw.mapValues { it.value / sum }
 }
 
-internal fun geom(size: IntSize, density: Float, layout: LayoutSettings, tiers: Int): Geom {
+internal fun geom(size: IntSize, density: Float, layout: LayoutSettings, tiers: Int, hidden: List<Int> = emptyList()): Geom {
     val w = size.width.toFloat()
     val h = size.height.toFloat()
     val ruler = 22f * density
@@ -261,7 +276,7 @@ internal fun geom(size: IntSize, density: Float, layout: LayoutSettings, tiers: 
         return Geom(w, h, ruler, audioTop, if (showW) audioTop + mainH else audioTop, audioTop, if (showS) audioTop + mainH else audioTop,
             tiersTop, tierHeight, tiers, pt, pb, wt, wb, true, layout.tiersOnTop, layout.overlayDim.coerceIn(0f, 0.8f),
             layout.overlayWaveFillAlpha.coerceIn(0.05f, 1f), layout.namesOnAudio, layout.namesX.coerceIn(0f, 1f), layout.namesY.coerceIn(0f, 1f),
-            splits, lanes + ("main" to (audioTop to audioTop + mainH)), audioH, layout.locked)
+            splits, lanes + ("main" to (audioTop to audioTop + mainH)), audioH, layout.locked, hidden)
     }
     // stacked lanes in the user's order
     val visible = laneOrder(layout).filter { id ->
@@ -291,7 +306,7 @@ internal fun geom(size: IntSize, density: Float, layout: LayoutSettings, tiers: 
     return Geom(w, h, ruler, top("wave"), bottom("wave"), top("spec"), bottom("spec"), tiersTop, tierHeight, tiers,
         top("pitch"), bottom("pitch"), top("power"), bottom("power"), false, layout.tiersOnTop, layout.overlayDim.coerceIn(0f, 0.8f),
         layout.overlayWaveFillAlpha.coerceIn(0.05f, 1f), layout.namesOnAudio, layout.namesX.coerceIn(0f, 1f), layout.namesY.coerceIn(0f, 1f),
-        splits, lanes, audioH, layout.locked)
+        splits, lanes, audioH, layout.locked, hidden)
 }
 
 /** Colour lookup for spectrogram values 0..255 with brightness and contrast applied. */
@@ -625,7 +640,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                             val ch = e.changes.firstOrNull() ?: continue
                             when (e.type) {
                                 PointerEventType.Move, PointerEventType.Enter -> if (ch.type == PointerType.Mouse && !ch.pressed) {
-                                    val g = geom(this.size, density, layoutState.value, ed.laneTiers())
+                                    val g = geom(this.size, density, layoutState.value, ed.laneTiers(), ed.hiddenTierIndices)
                                     val t = ed.viewStart + ch.position.x / ed.pixelsPerSecond
                                     ed.cursor = t
                                     val r = g.region(ch.position.y, 8 * density)
@@ -652,7 +667,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                                     val mods = e.keyboardModifiers
                                     val mouse = ed.app.settings.mouse
                                     val wheelY = if (mouse.invertWheel) -d.y else d.y
-                                    val gw = geom(this.size, density, layoutState.value, ed.laneTiers())
+                                    val gw = geom(this.size, density, layoutState.value, ed.laneTiers(), ed.hiddenTierIndices)
                                     if (mods.isAltPressed && gw.waveBottom > gw.waveTop && ch.position.y in gw.waveTop..gw.waveBottom) {
                                         // the waveform: Alt+wheel zooms it vertically
                                         val l = layoutState.value
@@ -688,7 +703,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
                         ed.requestFocus()
                         val first = currentEvent
                         val touch = down.type == PointerType.Touch || down.type == PointerType.Stylus
-                        val g = geom(size, density, layoutState.value, ed.laneTiers())
+                        val g = geom(size, density, layoutState.value, ed.laneTiers(), ed.hiddenTierIndices)
                         val grab = grabReach(ed, g, down.position.y, touch, density)
                         val region = g.region(down.position.y, (if (touch) 16f else 8f) * density)
                         val mods = first.keyboardModifiers
@@ -1158,7 +1173,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
             }
             ed.setViewWidth(this.size.width)
             val started = kotlin.time.TimeSource.Monotonic.markNow()
-            val g = geom(size, density, layout, tierCount)
+            val g = geom(size, density, layout, tierCount, ed.hiddenTierIndices)
             // the view, the document and the pictures are read here, so changing them redraws without recomposing
             @Suppress("UNUSED_VARIABLE") val tilesReady = specTiles.version.intValue
             val w = size.width
@@ -1171,7 +1186,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
         // the cursor follows the mouse and the playhead moves while playing: a separate layer, so the picture
         // under them isn't drawn again for every mouse move (that is slow on long recordings seen whole)
         Canvas(Modifier.fillMaxSize().clipToBounds()) {
-            val g = geom(size, density, layout, tierCount)
+            val g = geom(size, density, layout, tierCount, ed.hiddenTierIndices)
             drawCursor(ed, g, c) { t -> ((t - ed.viewStart) * ed.pixelsPerSecond).toFloat() }
             drawSpectralMask(ed, g, c)
             readout.value?.let { drawDragReadout(ed, g, c, measurer, it, readoutAlpha.value, readoutStyle) }
@@ -1188,7 +1203,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
             }
         }
         // piano roll controls in the corner of the pitch lane
-        val gl = geom(size, LocalDensity.current.density, layout, tierCount)
+        val gl = geom(size, LocalDensity.current.density, layout, tierCount, ed.hiddenTierIndices)
         // arranging (View → Panels → Arrange): every lane gets its name and arrows to move it up or down
         if (ed.app.arrangePanels && !layout.overlay) {
             val d = LocalDensity.current
@@ -1266,7 +1281,7 @@ private fun TimelineTextEditor(ed: EditorState, size: IntSize, density: Float, l
     val editing = ed.editingText ?: return
     val et = ed.doc?.tiers?.getOrNull(editing.tier) as? IntervalTier
     if (et != null && editing.index < et.size) {
-        val g = geom(size, density, layout, tierCount)
+        val g = geom(size, density, layout, tierCount, ed.hiddenTierIndices)
         val x0 = ((et.startOf(editing.index) - ed.viewStart) * ed.pixelsPerSecond).toFloat()
         val x1 = ((et.endOf(editing.index) - ed.viewStart) * ed.pixelsPerSecond).toFloat()
         // a small field over the middle of the visible part of the interval

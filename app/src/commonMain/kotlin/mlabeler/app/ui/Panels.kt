@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import mlabeler.app.Platform
 import mlabeler.app.i18n.S
 import mlabeler.app.i18n.L
@@ -399,9 +400,7 @@ fun Inspector(ed: EditorState, modifier: Modifier = Modifier) {
                 key(k, tier.name) { TierRow(ed, k, tier.name, k == ed.activeTier, k, doc.tiers.size) }
             }
             }
-            "compare" -> if (doc != null) InspectorSection(ed, id, compareTitle(), trailing = {
-                IconBtn(Icons.plus, addFolder(), size = 26.dp) { ed.app.pickFolder(addFolder()) { ed.addCompareFolder(it); ed.backToEditor() } }
-            }) { CompareSection(ed) }
+            "compare" -> if (doc != null) InspectorSection(ed, id, compareTitle(), trailing = { CompareAddButton(ed) }) { CompareSection(ed) }
             "problems" -> if (doc != null) InspectorSection(ed, id, S.problems()) {
             if (ed.problems.isEmpty()) {
                 Text(S.noProblems(), color = c.muted, fontSize = 13.sp)
@@ -605,21 +604,35 @@ private fun TierRow(ed: EditorState, k: Int, name: String, active: Boolean, inde
     ) {
         Box(Modifier.size(width = 3.dp, height = 18.dp).background(c.tierColors[k % c.tierColors.size]))
         Spacer(Modifier.width(8.dp))
+        val shown = !ed.isTierHidden(k)
         if (editing) {
             Field(value, { value = it }, Modifier.weight(1f), onDone = {
                 editing = false
-                if (value.isNotBlank()) ed.updateDoc { Edits.renameTier(it, k, value.trim()) }
+                if (value.isNotBlank()) { ed.updateDoc { Edits.renameTier(it, k, value.trim()) }; ed.renameHiddenTier(name, value.trim()) }
             })
         } else {
-            Text(name, color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, color = if (shown) c.text else c.muted, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val small = if (Platform.isMobile) 36.dp else 24.dp
         IconBtn(Icons.edit, S.renameTier(), size = small) { editing = !editing }
         IconBtn(Icons.up, S.moveUp(), enabled = index > 0, size = small) { ed.updateDoc { Edits.moveTier(it, k, k - 1) }; ed.activeTier = k - 1; ed.backToEditor() }
         IconBtn(Icons.down, S.moveDown(), enabled = index < count - 1, size = small) { ed.updateDoc { Edits.moveTier(it, k, k + 1) }; ed.activeTier = k + 1; ed.backToEditor() }
-        IconBtn(Icons.trash, S.deleteTier(), enabled = count > 1, size = small) { ed.updateDoc { Edits.removeTier(it, k) }; ed.backToEditor() }
+        IconBtn(Icons.trash, S.deleteTier(), enabled = count > 1, size = small) { ed.removeTier(k); ed.backToEditor() }
+        val hidden = ed.isTierHidden(k)
+        IconBtn(if (hidden) Icons.eyeOff else Icons.eye, if (hidden) showTierT() else hideTierT(), enabled = hidden || ed.hiddenTierIndices.size < count - 1, size = small) {
+            ed.setTierHidden(k, !hidden); ed.backToEditor()
+        }
+        IconBtn(Icons.right, toCompareT(), enabled = count > 1 && ed.settledDoc?.tiers?.getOrNull(k) is IntervalTier, size = small) {
+            ed.tierToReference(k); ed.backToEditor()
+        }
     }
 }
+
+private val showTierT = mlabeler.app.i18n.L("Show this tier", "Показать слой")
+private val hideTierT = mlabeler.app.i18n.L("Hide this tier (it stays in the labels; Up/Down between tiers pass it by)",
+    "Скрыть слой (в разметке он остаётся; переход между слоями его пропускает)")
+private val toCompareT = mlabeler.app.i18n.L("Move to Compare: out of the labels, shown read-only under them (Ctrl+Z puts it back)",
+    "Перенести в сравнение: слой уйдёт из разметки и будет показан под ней только для чтения (Ctrl+Z вернёт)")
 
 @Suppress("unused")
 private fun refText(ed: EditorState, r: IntervalRef) = (ed.settledDoc?.tiers?.getOrNull(r.tier) as? IntervalTier)?.texts?.getOrNull(r.index)
@@ -634,10 +647,24 @@ fun EmptyNote(text: String) {
 
 private val compareTitle = mlabeler.app.i18n.L("Compare", "Сравнение")
 private val compareHint = mlabeler.app.i18n.L(
-    "Show labels of the same files from another folder (another model, another person) under these, with the differences marked.",
-    "Показать разметку тех же файлов из другой папки (другая модель, другой человек) под этой и отметить различия.")
+    "Show other labels under these, with the differences marked: of the same files from another folder (another model, another person), a labels file for this file, a tier moved here with → in Tiers.",
+    "Показать под этой разметкой другую и отметить различия: тех же файлов из другой папки (другая модель, другой человек), файл разметки для этого файла, слой, перенесённый сюда кнопкой → в «Слоях».")
 private val addFolder = mlabeler.app.i18n.L("Add folder…", "Добавить папку…")
-private val useThese = mlabeler.app.i18n.L("Use these labels", "Использовать эту разметку")
+private val addCompareT = mlabeler.app.i18n.L("Add to the comparison", "Добавить в сравнение")
+private val folderItemT = mlabeler.app.i18n.L("Folder… (the same names, for every file)", "Папка… (те же имена, для всех файлов)")
+private val fileItemT = mlabeler.app.i18n.L("Labels file… (for this file only)", "Файл разметки… (только для этого файла)")
+private val pickLabelsT = mlabeler.app.i18n.L("Labels file to compare with", "Файл разметки для сравнения")
+private val replaceT = mlabeler.app.i18n.L("Replace", "Заменить")
+private val replaceHint = mlabeler.app.i18n.L("Put these labels in place of the tier of the same name (or the phoneme tier); the comparison stays",
+    "Поставить эту разметку вместо слоя с тем же именем (или фонемного); сравнение останется")
+private val makeTierT = mlabeler.app.i18n.L("Make a tier", "Сделать слоем")
+private val makeTierHint = mlabeler.app.i18n.L("Move into the labels as a new tier: it leaves the comparison (a folder only for this file). Ctrl+Z undoes it",
+    "Перенести в разметку новым слоем: из сравнения оно уйдёт (папка — только для этого файла). Ctrl+Z отменит")
+private val kindFolderT = mlabeler.app.i18n.L("folder", "папка")
+private val kindFileT = mlabeler.app.i18n.L("file", "файл")
+private val kindTierT = mlabeler.app.i18n.L("tier", "слой")
+private val kindModelT = mlabeler.app.i18n.L("model", "модель")
+private val unreadableT = mlabeler.app.i18n.L("can't be read (moved or removed?)", "не читается (перенесён или удалён?)")
 private val prevDiff = mlabeler.app.i18n.L("Previous place where they differ", "Предыдущее место, где они расходятся")
 private val nextDiff = mlabeler.app.i18n.L("Next place where they differ (a boundary 30 ms or more away, or an incorrect label)",
     "Следующее место, где они расходятся (граница дальше 30 мс или некорректная метка)")
@@ -655,31 +682,77 @@ private val noMatch = mlabeler.app.i18n.L("no labels for this file", "для э�
 private val statsLine = mlabeler.app.i18n.L("{0} ms average, {1} ms median, {2}% under 20 ms, {3} incorrect",
     "в среднем {0} мс, медиана {1} мс, {2}% ближе 20 мс, некорректно: {3}")
 
+/** The "+" of the Compare panel: a menu of what to add (a folder for every file, a labels file for this one). */
+@Composable
+private fun CompareAddButton(ed: EditorState) {
+    var open by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val folderTitle = addFolder()
+    val fileTitle = pickLabelsT()
+    Box {
+        IconBtn(Icons.plus, addCompareT(), size = 26.dp) { open = !open }
+        MenuPopup(open, onDismiss = { open = false }, focusable = true) {
+            val start = ed.item?.audioPath?.let { Paths.parent(it) }
+            val folderItem = MItem(folderItemT()) { ed.app.pickFolder(folderTitle) { ed.addCompareFolder(it); ed.backToEditor() } }
+            // without a system file dialog (phones): the labels files next to the recording
+            val fileItem = if (Platform.hasNativeFolderPicker) MItem(fileItemT()) {
+                scope.launch {
+                    val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        Platform.pickFileNative(fileTitle, compareFileExts, start)
+                    }
+                    if (f != null) ed.addCompareFile(f)
+                    ed.backToEditor()
+                }
+            } else {
+                val own = ed.item?.labelPath
+                val files = remember(start, own) {
+                    if (start == null) emptyList()
+                    else runCatching { mlabeler.core.io.PlatformFs.list(start) }.getOrDefault(emptyList())
+                        .filter { p -> p != own && compareFileExts.any { x -> x.equals(Paths.ext(p), ignoreCase = true) } }.sorted()
+                }
+                MSub(fileItemT(), if (files.isEmpty()) listOf(MItem(noLabelsFilesT(), enabled = false) {})
+                    else files.map { p -> MItem(Paths.name(p)) { ed.addCompareFile(p); ed.backToEditor() } })
+            }
+            MenuItems(listOf(folderItem, fileItem)) { open = false }
+        }
+    }
+}
+
+private val compareFileExts = listOf("TextGrid", "lab", "txt", "ds", "seg", "inf", "csv")
+private val noLabelsFilesT = L("No labels files next to the recording", "Рядом с записью нет файлов разметки")
+
 @Composable
 private fun CompareSection(ed: EditorState) {
     val c = T.c
     val doc = ed.settledDoc ?: return
-    // compare folders (each may have labels for this file) and results of autolabel kept for comparison
-    val entries: List<Pair<String, EditorState.Reference?>> = ed.workspace.state.compareFolders.map { dir -> dir to ed.references.firstOrNull { it.folder == dir } } +
-        ed.modelReferences.map { "" to it }
+    // folders (each may have labels for this file), labels files of this file, tiers moved here, results of models
+    val entries = ed.compareEntries
     if (entries.isEmpty()) {
         Text(compareHint(), color = c.muted, fontSize = 12.sp)
         return
     }
-    for ((dir, r) in entries) key(dir, if (dir.isEmpty()) r else null) {
+    for (e in entries) key(e.key) {
+        val r = e.ref
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val name = if (dir.isEmpty()) r!!.name + (r.range?.let { (a, b) -> "  ${formatTime(a)}–${formatTime(b)}" } ?: "") else Paths.name(dir)
+                val kind = when (e.kind) {
+                    EditorState.RefKind.Folder -> kindFolderT()
+                    EditorState.RefKind.File -> kindFileT()
+                    EditorState.RefKind.Snapshot -> kindTierT()
+                    EditorState.RefKind.Model -> kindModelT()
+                }
+                val name = e.title + (r?.range?.let { (a, b) -> "  ${formatTime(a)}–${formatTime(b)}" } ?: "")
                 val hidden = r != null && ed.isHidden(r)
-                Text(name, color = if (hidden) c.muted else c.text, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(name, color = if (hidden) c.muted else c.text, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(" · $kind", color = c.muted, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
                 if (r != null) IconBtn(if (hidden) Icons.eyeOff else Icons.eye, if (hidden) showRef() else hideRef(), size = 24.dp) { ed.setHidden(r, !hidden); ed.backToEditor() }
                 IconBtn(Icons.close, S.removeFromList(), size = 24.dp) {
-                    if (dir.isEmpty()) r?.let { ed.dropModelResult(it, offerBack = true) } else ed.removeCompareFolder(dir)
+                    ed.removeComparison(e.key)
                     ed.backToEditor()
                 }
             }
             if (r == null) {
-                Text(noMatch(), color = c.muted, fontSize = 12.sp)
+                Text(if (e.kind == EditorState.RefKind.Folder) noMatch() else unreadableT(), color = c.muted, fontSize = 12.sp)
             } else {
                 // worked out once per committed change of the labels, not on every redraw of the panel
                 val stats = remember(doc, r) {
@@ -704,12 +777,13 @@ private fun CompareSection(ed: EditorState) {
                     places?.let { Text(if (it == 0) noDiff() else diffCount.format(it), color = c.muted, fontSize = 12.sp) }
                     Spacer(Modifier.weight(1f))
                 }
-                var folderShown by remember(dir) { mutableStateOf(false) }
+                var folderShown by remember(e.key) { mutableStateOf(false) }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Btn(useThese()) { ed.takeReference(r) }
-                    if (dir.isNotEmpty()) Tip(wholeFolderHint()) { Btn(wholeFolder()) { folderShown = !folderShown } }
+                    Tip(makeTierHint()) { Btn(makeTierT()) { ed.referenceToTier(r); ed.backToEditor() } }
+                    Tip(replaceHint()) { Btn(replaceT()) { ed.takeReference(r); ed.backToEditor() } }
+                    if (e.kind == EditorState.RefKind.Folder) Tip(wholeFolderHint()) { Btn(wholeFolder()) { folderShown = !folderShown } }
                 }
-                if (folderShown) FolderCompare(ed, dir)
+                if (folderShown) FolderCompare(ed, e.source)
             }
         }
     }
