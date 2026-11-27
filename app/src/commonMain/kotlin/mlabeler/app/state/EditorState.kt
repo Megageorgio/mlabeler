@@ -461,8 +461,8 @@ class EditorState(
 
     val labelsDirty: Boolean get() { docVersion; return history?.dirty == true }
     val dirty: Boolean get() = if (mode == Mode.Oto) oto.dirty else labelsDirty
-    val canUndo: Boolean get() { docVersion; return audioStepToUndo() != null || if (mode == Mode.Oto) oto.canUndo else history?.canUndo == true }
-    val canRedo: Boolean get() { docVersion; return audioStepToRedo() != null || if (mode == Mode.Oto) oto.canRedo else history?.canRedo == true }
+    val canUndo: Boolean get() { docVersion; return canUndoBrush || audioStepToUndo() != null || if (mode == Mode.Oto) oto.canUndo else history?.canUndo == true }
+    val canRedo: Boolean get() { docVersion; return canRedoBrush || audioStepToRedo() != null || if (mode == Mode.Oto) oto.canRedo else history?.canRedo == true }
 
     var selection by mutableStateOf<Selection>(Selection.None)
     var activeTier by mutableIntStateOf(0)
@@ -1837,9 +1837,53 @@ class EditorState(
     var brushAt by mutableStateOf<Pair<Float, Float>?>(null)
 
     fun clearMask() {
+        maskStrokes.clear()
+        maskRedo.clear()
         if (spectralMask.dabs.isEmpty()) return
         spectralMask.clear()
         maskVersion++
+    }
+
+    /** Where each brush stroke starts in [spectralMask]: strokes add up and Ctrl+Z takes them back one by one. */
+    private val maskStrokes = ArrayList<Int>()
+    /** Strokes taken back with Ctrl+Z, for Ctrl+Y. */
+    private val maskRedo = ArrayList<List<mlabeler.core.dsp.SpectralMask.Dab>>()
+
+    /** Starts a brush stroke: it adds to what is painted on this file (an erasing one takes from it). */
+    fun beginBrushStroke() {
+        val id = item?.id
+        if (maskItem != id) { clearMask(); maskItem = id }
+        maskStrokes.add(spectralMask.dabs.size)
+        maskRedo.clear()
+        maskVersion++
+    }
+
+    val canUndoBrush: Boolean get() { maskVersion; return soundMode && maskItem == item?.id && maskStrokes.isNotEmpty() }
+    val canRedoBrush: Boolean get() { maskVersion; return soundMode && maskItem == item?.id && maskRedo.isNotEmpty() }
+
+    /** Takes back the last brush stroke not yet applied to the sound. */
+    fun undoBrushStroke(): Boolean {
+        if (!canUndoBrush) return false
+        val start = maskStrokes.removeAt(maskStrokes.size - 1).coerceIn(0, spectralMask.dabs.size)
+        maskRedo.add(spectralMask.dabs.subList(start, spectralMask.dabs.size).toList())
+        spectralMask.truncate(start)
+        maskVersion++
+        return true
+    }
+
+    fun redoBrushStroke(): Boolean {
+        if (!canRedoBrush) return false
+        val dabs = maskRedo.removeAt(maskRedo.size - 1)
+        maskStrokes.add(spectralMask.dabs.size)
+        dabs.forEach { spectralMask.add(it) }
+        maskVersion++
+        return true
+    }
+
+    /** A change of the "segments" lane (a plan for cutting, not labels of the sound) is allowed in sound editing too. */
+    fun updateSegmentsLane(transform: (LabelDoc) -> LabelDoc) {
+        audioEditCommit = true
+        try { updateDoc(transform) } finally { audioEditCommit = false }
     }
     private var audioEditCommit = false
 
@@ -1910,6 +1954,9 @@ class EditorState(
     }
 
     fun undo() {
+        // brush strokes not yet applied to the sound go first, one by one
+        if (undoBrushStroke()) return
+        if (maskRedo.isNotEmpty()) { maskRedo.clear(); maskVersion++ }
         if (runCatching { undoAudio() }.getOrElse { app.message(it.message ?: it.toString(), error = true); true }) return
         if (mode == Mode.Oto) return oto.undo()
         val h = history ?: return
@@ -1923,6 +1970,7 @@ class EditorState(
     }
 
     fun redo() {
+        if (redoBrushStroke()) return
         if (runCatching { redoAudio() }.getOrElse { app.message(it.message ?: it.toString(), error = true); true }) return
         if (mode == Mode.Oto) return oto.redo()
         val h = history ?: return

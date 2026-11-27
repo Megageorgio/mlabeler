@@ -18,6 +18,8 @@ class SpectralMask {
     fun isEmpty() = list.none { !it.erase }
     fun add(d: Dab) { list.add(d) }
     fun clear() = list.clear()
+    /** Keeps only the first [size] dabs (taking back the strokes painted after them). */
+    fun truncate(size: Int) { while (list.size > size.coerceAtLeast(0)) list.removeAt(list.size - 1) }
 
     /** Time painted, start to end (seconds); null when nothing is. */
     fun span(): Pair<Double, Double>? {

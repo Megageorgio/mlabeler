@@ -94,19 +94,12 @@ class Cleanup(private val ed: EditorState, private val app: AppState) {
         app.message(repairedPart.format(n))
     }
 
-    /** Replaces [range] with silence; 5 ms fades at both ends so no click is left. */
+    /**
+     * Replaces [range] with silence; 5 ms fades toward the sound that stays so no click is left. At the start or
+     * the end of the file there is nothing to fade to: it is silent right to the first or the last sample.
+     */
     fun silence(range: Pair<Double, Double>) = run("silence") {
-        val n = modify { w, ch, _ ->
-            val (from, to) = frames(range, w)
-            val fade = minOf((w.sampleRate * 0.005).toInt(), (to - from) / 2).coerceAtLeast(1)
-            var c = 0
-            for (i in from until to) {
-                val edge = minOf(i - from, to - 1 - i)
-                val v = if (edge < fade) w.get(i, ch) * (1f - (edge + 1).toFloat() / (fade + 1)) else 0f
-                if (w.set(i, ch, v)) c++
-            }
-            c
-        }
+        val n = modify { w, ch, _ -> silenceChannel(w, ch, range) }
         if (n > 0) app.message(silenced.format(formatSeconds(range.second - range.first)))
     }
 
@@ -425,6 +418,33 @@ class Cleanup(private val ed: EditorState, private val app: AppState) {
     }
 
     companion object {
+        /**
+         * [range] (seconds) in frames of [w] for silencing: an end within 1 ms of the file's start or end is taken
+         * to it, so no sliver of sound is left at the edge.
+         */
+        internal fun silenceSpan(range: Pair<Double, Double>, w: WavEdit): Pair<Int, Int> {
+            val near = (w.sampleRate / 1000).coerceAtLeast(1)
+            var from = (range.first * w.sampleRate).roundToInt().coerceIn(0, w.frames)
+            var to = (range.second * w.sampleRate).roundToInt().coerceIn(from, w.frames)
+            if (from <= near) from = 0
+            if (to >= w.frames - near) to = w.frames
+            return from to to
+        }
+
+        /** Silences [range] of channel [ch] (see [silence]); returns how many stored samples changed. */
+        internal fun silenceChannel(w: WavEdit, ch: Int, range: Pair<Double, Double>): Int {
+            val (from, to) = silenceSpan(range, w)
+            val fade = minOf((w.sampleRate * 0.005).toInt(), (to - from) / 2).coerceAtLeast(1)
+            var c = 0
+            for (i in from until to) {
+                // fades only where sound stays next to the part; the file's own start and end get none
+                val edge = minOf(if (from == 0) Int.MAX_VALUE else i - from, if (to == w.frames) Int.MAX_VALUE else to - 1 - i)
+                val v = if (edge < fade) w.get(i, ch) * (1f - (edge + 1).toFloat() / (fade + 1)) else 0f
+                if (w.set(i, ch, v)) c++
+            }
+            return c
+        }
+
         val brushDone = L("The painted sound is removed. Ctrl+Z undoes it.", "Закрашенный звук убран. Отмена — Ctrl+Z.")
         val brushNothing = L("Nothing changed: the painted part is silent already", "Ничего не изменилось: закрашенное и так тихое")
         val onlyWav = L("Only WAV recordings can be cleaned", "Очистка доступна только для WAV-записей")
