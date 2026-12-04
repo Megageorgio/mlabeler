@@ -156,4 +156,120 @@ class SoundEditToolsTest {
         val b = Wav.decode(second.readBytes())
         assertTrue(b.samples.any { abs(it) > 0.1f }, "the rest keeps its sound")
     }
+
+    // ---------- cutting out at the edge of the file leaves nothing mixed in ----------
+
+    private fun cutOf(range: Pair<Double, Double>): Pair<WavEdit, ByteArray> {
+        val w = WavEdit(Wav.encode16(Audio(sr, tone())))
+        val (from, to) = Cleanup.cutSpan(range, w)
+        return w to w.withoutFrames(from, to, Cleanup.cutFade(w, from, to))
+    }
+
+    @Test fun cuttingToTheEndOfTheFileMixesNothingIntoTheNewEnd() {
+        val orig = WavEdit(Wav.encode16(Audio(sr, tone())))
+        // the last two are within 1 ms of the end: taken to it
+        for (range in listOf(0.9 to 1.0, 0.9 to 0.9996, 0.9 to 1.3)) {
+            val (_, out) = cutOf(range)
+            val w = WavEdit(out)
+            assertEquals(7200, w.frames, "length after $range")
+            for (i in 0 until 7200) assertEquals(orig.get(i, 0), w.get(i, 0), "sample $i after $range")
+        }
+    }
+
+    @Test fun cuttingFromTheStartOfTheFileLeavesTheRestAsItWas() {
+        val orig = WavEdit(Wav.encode16(Audio(sr, tone())))
+        for (range in listOf(0.0 to 0.1, 0.0004 to 0.1, -0.2 to 0.1)) {
+            val (_, out) = cutOf(range)
+            val w = WavEdit(out)
+            assertEquals(7200, w.frames, "length after $range")
+            for (i in 0 until 7200) assertEquals(orig.get(i + 800, 0), w.get(i, 0), "sample $i after $range")
+        }
+    }
+
+    @Test fun cuttingInsideTheFileStillCrossfadesTheJoin() {
+        val orig = WavEdit(Wav.encode16(Audio(sr, tone())))
+        val (w0, out) = cutOf(0.4 to 0.5)
+        assertEquals(40, Cleanup.cutFade(w0, 3200, 4000 - 800), "5 ms in the middle")
+        val w = WavEdit(out)
+        assertEquals(7200, w.frames)
+        assertEquals(orig.get(0, 0), w.get(0, 0))
+        assertEquals(orig.get(4000, 0), w.get(3200, 0), "the sound after the cut follows")
+        assertTrue((3200 - 40 until 3200).any { w.get(it, 0) != orig.get(it, 0) }, "the join is mixed as before")
+    }
+
+    private suspend fun TimelineHarness.idle() = withTimeout(20_000) { while (main { ed.cleanup.busy }) delay(10) }
+    private suspend fun TimelineHarness.file() = main { WavEdit(ed.workspace.fs.read(ed.item!!.audioPath)) }
+    private suspend fun TimelineHarness.bounds() = main { (ed.doc!!.tiers[0] as IntervalTier).bounds.toList() }
+
+    @Test fun cuttingTheEndOfTheRecordingKeepsTheRestSampleForSample() = timelineUi {
+        val before = file()
+        main { ed.cleanup.cut(2.7 to 3.0) }
+        idle()
+        val after = file()
+        assertEquals(before.frames - 4800, after.frames)
+        for (i in 0 until after.frames) assertEquals(before.get(i, 0), after.get(i, 0), "sample $i")
+    }
+
+    // ---------- silence put into the recording ----------
+
+    @Test fun silenceIsPutInAndTheLabelsMoveAndUndoBringsItAllBack() = timelineUi {
+        val before = file()
+        val sr0 = before.sampleRate
+        val b0 = bounds()
+        main { ed.cleanup.insertSilence(0.45, 0.5) } // inside the second phoneme
+        idle()
+        val after = file()
+        val add = (0.5 * sr0).toInt()
+        val at = (0.45 * sr0).toInt()
+        assertEquals(before.frames + add, after.frames)
+        for (i in 0 until at) assertEquals(before.get(i, 0), after.get(i, 0), "before the place, sample $i")
+        for (i in at until at + add) assertEquals(0f, after.get(i, 0), "inserted, sample $i")
+        for (i in at + add until after.frames) assertEquals(before.get(i - add, 0), after.get(i, 0), "after the place, sample $i")
+        val b1 = bounds()
+        assertEquals(b0.size, b1.size)
+        for (k in b0.indices) {
+            val expected = if (b0[k] > 0.45 + 1e-6) b0[k] + 0.5 else b0[k]
+            assertEquals(expected, b1[k], 1e-6, "boundary $k")
+        }
+        assertEquals(b0.last() + 0.5, b1.last(), 1e-6, "the labels end where the recording does")
+        assertTrue(main { ed.cleanup.hasOriginal() }, "the original is kept")
+        assertTrue(main { ed.cleanup.canUndo })
+
+        main { ed.cleanup.undo() }
+        idle()
+        val back = file()
+        assertEquals(before.frames, back.frames)
+        for (i in 0 until back.frames) assertEquals(before.get(i, 0), back.get(i, 0), "undone, sample $i")
+        assertEquals(b0, bounds())
+    }
+
+    @Test fun silenceOnABoundaryLeavesItInPlace() = timelineUi {
+        val b0 = bounds()
+        val on = b0[3]
+        main { ed.cleanup.insertSilence(on, 0.2) }
+        idle()
+        val b1 = bounds()
+        for (k in 0..3) assertEquals(b0[k], b1[k], 1e-6, "boundary $k stays")
+        for (k in 4 until b0.size) assertEquals(b0[k] + 0.2, b1[k], 1e-6, "boundary $k moves")
+    }
+
+    // ---------- folding sections of the sound tools ----------
+
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    @Test fun foldedSectionsAreKeptInTheSettings() {
+        val s = mlabeler.app.state.AppSettings().let { it.copy(layout = it.layout.copy(cleanFolded = setOf("noise", "silence"))) }
+        val back = json.decodeFromString(mlabeler.app.state.AppSettings.serializer(), json.encodeToString(mlabeler.app.state.AppSettings.serializer(), s))
+        assertEquals(setOf("noise", "silence"), back.layout.cleanFolded)
+        assertTrue(mlabeler.app.state.AppSettings().layout.cleanFolded.isEmpty(), "nothing is folded by default")
+    }
+
+    @Test fun settingsSavedByOlderVersionsStillRead() {
+        val old = json.decodeFromString(mlabeler.app.state.AppSettings.serializer(),
+            """{"language":"ru","layout":{"showInspector":false,"inspectorFolded":["tiers"],"tiersOnTop":true},"clean":{"gainDb":6.0}}""")
+        assertTrue(old.layout.cleanFolded.isEmpty())
+        assertEquals(setOf("tiers"), old.layout.inspectorFolded)
+        assertEquals(6f, old.clean.gainDb)
+        assertEquals(500f, old.clean.silenceMs, "the length of the inserted silence has its default")
+    }
 }

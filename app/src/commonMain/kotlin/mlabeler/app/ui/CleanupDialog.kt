@@ -1,6 +1,10 @@
 package mlabeler.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -98,6 +102,37 @@ fun CleanupDialog(app: AppState) {
     }
 }
 
+private val silenceT = L("Silence", "Тишина")
+private val silenceHint = L("Puts silence of the chosen length into the recording: at the start of the selection, or at the cursor when nothing is selected. The recording gets longer, the labels after that place move later, the label that contains it gets longer. Ctrl+Z undoes it.",
+    "Вставляет в запись тишину заданной длины: в начало выделения, а если ничего не выделено — в позицию курсора. Запись становится длиннее, разметка после этого места сдвигается позже, метка, в которую попало место вставки, растягивается. Отмена — Ctrl+Z.")
+private val silenceLenT = L("Length of the silence", "Длина тишины")
+private val insertBtn = L("Insert silence", "Вставить тишину")
+
+/**
+ * The title of a folding section of the tools: a line above it (the first section has none of its own), an arrow,
+ * and a click on the title folds or unfolds the section. Which ones are folded is kept in the settings.
+ * Returns true when the section is folded: its content is then not drawn.
+ */
+@Composable
+private fun sectionHead(app: AppState, id: String, title: String, hint: String, compact: Boolean): Boolean {
+    val c = T.c
+    val folded = id in app.settings.layout.cleanFolded
+    Divider()
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f, fill = false).clip(RoundedCornerShape(c.radius))
+                .clickable { app.update { st -> st.copy(layout = st.layout.copy(cleanFolded = if (folded) st.layout.cleanFolded - id else st.layout.cleanFolded + id)) } }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (folded) "\u25B8" else "\u25BE", color = c.muted, fontSize = 11.sp, modifier = Modifier.width(14.dp))
+            Text(if (c.square) title.uppercase() else title, color = c.muted, fontSize = 11.sp, letterSpacing = if (c.square) 1.sp else 0.3.sp)
+        }
+        if (compact && !folded) HelpMark(hint, Modifier.padding(horizontal = 4.dp))
+    }
+    return folded
+}
+
 /** A short explanation as a "?" next to a heading (narrow panels), or as text under it (the dialog). */
 @Composable
 private fun Hint(text: String, compact: Boolean) {
@@ -137,57 +172,71 @@ fun CleanupTools(app: AppState, ed: mlabeler.app.state.EditorState, compact: Boo
     }
     scope?.let { Text("${formatTime(it.first)} – ${formatTime(it.second)}", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp)) }
 
-    Heading(muteT(), muteHint(), compact)
-    Hint(muteHint(), compact)
-    FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Btn(muteBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.silence(it) } }
-        Btn(cutBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.cut(it) } }
+    if (!sectionHead(app, "mute", muteT(), muteHint(), compact)) {
+        Hint(muteHint(), compact)
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Btn(muteBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.silence(it) } }
+            Btn(cutBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.cut(it) } }
+        }
     }
 
-    Heading(levelT(), levelHint(), compact)
-    Hint(levelHint(), compact)
-    ValueSlider(normDbT(), cs.normalizeDb, -12f..0f, "dB", decimals = 1, default = dflt.normalizeDb) { v -> set { it.copy(normalizeDb = (v * 10).toInt() / 10f) } }
-    FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Btn(normalizeBtn(), enabled = !cl.busy) { cl.normalize(scope) }
-    }
-    ValueSlider(gainT(), cs.gainDb, -24f..24f, "dB", decimals = 1, default = dflt.gainDb) { v -> set { it.copy(gainDb = (v * 10).toInt() / 10f) } }
-    FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Btn(gainBtn(), enabled = !cl.busy && cs.gainDb != 0f) { cl.gain(scope, cs.gainDb) }
-        Btn(fadeInBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.fade(it, true) } }
-        Btn(fadeOutBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.fade(it, false) } }
-    }
-    ValueSlider(trimDbT(), cs.trimThresholdDb, -70f..-20f, "dB", default = dflt.trimThresholdDb) { v -> set { it.copy(trimThresholdDb = v.toInt().toFloat()) } }
-    ValueSlider(trimPadT(), cs.trimPadMs, 0f..1000f, mlabeler.app.i18n.S.msUnit(), default = dflt.trimPadMs) { v -> set { it.copy(trimPadMs = ((v / 10).toInt() * 10).toFloat()) } }
-    Row(Modifier.padding(top = 6.dp)) { Btn(trimBtn(), enabled = !cl.busy) { cl.trimSilence() } }
-
-    Heading(clicksT(), clicksHint(), compact)
-    Hint(clicksHint(), compact)
-    ValueSlider(sensitivityT(), cs.clickSensitivity, 1f..10f, decimals = 1, default = dflt.clickSensitivity) { v -> set { it.copy(clickSensitivity = v) } }
-    ValueSlider(maxWidthT(), cs.clickMaxMs, 0.5f..20f, S.msUnit(), decimals = 1, default = dflt.clickMaxMs) { v -> set { it.copy(clickMaxMs = v) } }
-    FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Btn(findT(), enabled = !cl.busy) { cl.findClicks(scope) }
-        Btn(repairFoundT.format(cl.found.size), primary = true, enabled = cl.found.isNotEmpty() && !cl.busy) { cl.repairFound() }
-        if (cl.found.isNotEmpty()) Btn(clearT()) { cl.clearFound() }
+    if (!sectionHead(app, "silence", silenceT(), silenceHint(), compact)) {
+        Hint(silenceHint(), compact)
+        ValueSlider(silenceLenT(), cs.silenceMs, 10f..5000f, S.msUnit(), default = dflt.silenceMs) { v -> set { it.copy(silenceMs = ((v / 10).toInt() * 10).toFloat().coerceAtLeast(10f)) } }
+        val canInsert = ed.item != null && ed.mode != mlabeler.app.state.Mode.Oto && !cl.busy
+        Row(Modifier.padding(top = 6.dp)) {
+            Btn(insertBtn(), enabled = canInsert) { cl.insertSilence(selected?.first ?: ed.cursor ?: ed.viewStart, cs.silenceMs / 1000.0) }
+        }
     }
 
-    Heading(repairT(), repairHint(), compact)
-    Hint(repairHint(), compact)
-    Row(Modifier.padding(top = 6.dp)) { Btn(repairBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.repairRange(it) } } }
-
-    Heading(noiseT(), noiseHint(), compact)
-    Hint(noiseHint(), compact)
-    Row(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
-        Btn(profileT(), enabled = selected != null && !cl.busy) { selected?.let { cl.takeNoiseProfile(it) } }
+    if (!sectionHead(app, "level", levelT(), levelHint(), compact)) {
+        Hint(levelHint(), compact)
+        ValueSlider(normDbT(), cs.normalizeDb, -12f..0f, "dB", decimals = 1, default = dflt.normalizeDb) { v -> set { it.copy(normalizeDb = (v * 10).toInt() / 10f) } }
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Btn(normalizeBtn(), enabled = !cl.busy) { cl.normalize(scope) }
+        }
+        ValueSlider(gainT(), cs.gainDb, -24f..24f, "dB", decimals = 1, default = dflt.gainDb) { v -> set { it.copy(gainDb = (v * 10).toInt() / 10f) } }
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Btn(gainBtn(), enabled = !cl.busy && cs.gainDb != 0f) { cl.gain(scope, cs.gainDb) }
+            Btn(fadeInBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.fade(it, true) } }
+            Btn(fadeOutBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.fade(it, false) } }
+        }
+        ValueSlider(trimDbT(), cs.trimThresholdDb, -70f..-20f, "dB", default = dflt.trimThresholdDb) { v -> set { it.copy(trimThresholdDb = v.toInt().toFloat()) } }
+        ValueSlider(trimPadT(), cs.trimPadMs, 0f..1000f, mlabeler.app.i18n.S.msUnit(), default = dflt.trimPadMs) { v -> set { it.copy(trimPadMs = ((v / 10).toInt() * 10).toFloat()) } }
+        Row(Modifier.padding(top = 6.dp)) { Btn(trimBtn(), enabled = !cl.busy) { cl.trimSilence() } }
     }
-    val pf = cl.profileFrom
-    Text(if (pf != null) profileFromT.format(formatTime(pf.first), formatTime(pf.second)) else noProfile(), color = c.muted, fontSize = 12.sp,
-        modifier = Modifier.padding(top = 4.dp))
-    ValueSlider(reductionT(), cs.noiseReductionDb, 0f..40f, "dB", default = dflt.noiseReductionDb) { v -> set { it.copy(noiseReductionDb = v) } }
-    ValueSlider(noiseSensT(), cs.noiseSensitivityDb, 0f..24f, "dB", decimals = 1, default = dflt.noiseSensitivityDb) { v -> set { it.copy(noiseSensitivityDb = v) } }
-    ValueSlider(smoothingT(), cs.noiseSmoothing.toFloat(), 0f..12f, bandsT(), default = dflt.noiseSmoothing.toFloat()) { v -> set { it.copy(noiseSmoothing = v.toInt()) } }
-    FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Btn(previewT(), enabled = cl.noiseProfile != null && !cl.busy) { cl.previewNoise(scope ?: (ed.viewStart to ed.viewStart + ed.visibleDuration)) }
-        Btn(applyT(), primary = true, enabled = cl.noiseProfile != null && !cl.busy) { cl.reduceNoise(scope) }
+
+    if (!sectionHead(app, "clicks", clicksT(), clicksHint(), compact)) {
+        Hint(clicksHint(), compact)
+        ValueSlider(sensitivityT(), cs.clickSensitivity, 1f..10f, decimals = 1, default = dflt.clickSensitivity) { v -> set { it.copy(clickSensitivity = v) } }
+        ValueSlider(maxWidthT(), cs.clickMaxMs, 0.5f..20f, S.msUnit(), decimals = 1, default = dflt.clickMaxMs) { v -> set { it.copy(clickMaxMs = v) } }
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Btn(findT(), enabled = !cl.busy) { cl.findClicks(scope) }
+            Btn(repairFoundT.format(cl.found.size), primary = true, enabled = cl.found.isNotEmpty() && !cl.busy) { cl.repairFound() }
+            if (cl.found.isNotEmpty()) Btn(clearT()) { cl.clearFound() }
+        }
+    }
+
+    if (!sectionHead(app, "repair", repairT(), repairHint(), compact)) {
+        Hint(repairHint(), compact)
+        Row(Modifier.padding(top = 6.dp)) { Btn(repairBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.repairRange(it) } } }
+    }
+
+    if (!sectionHead(app, "noise", noiseT(), noiseHint(), compact)) {
+        Hint(noiseHint(), compact)
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
+            Btn(profileT(), enabled = selected != null && !cl.busy) { selected?.let { cl.takeNoiseProfile(it) } }
+        }
+        val pf = cl.profileFrom
+        Text(if (pf != null) profileFromT.format(formatTime(pf.first), formatTime(pf.second)) else noProfile(), color = c.muted, fontSize = 12.sp,
+            modifier = Modifier.padding(top = 4.dp))
+        ValueSlider(reductionT(), cs.noiseReductionDb, 0f..40f, "dB", default = dflt.noiseReductionDb) { v -> set { it.copy(noiseReductionDb = v) } }
+        ValueSlider(noiseSensT(), cs.noiseSensitivityDb, 0f..24f, "dB", decimals = 1, default = dflt.noiseSensitivityDb) { v -> set { it.copy(noiseSensitivityDb = v) } }
+        ValueSlider(smoothingT(), cs.noiseSmoothing.toFloat(), 0f..12f, bandsT(), default = dflt.noiseSmoothing.toFloat()) { v -> set { it.copy(noiseSmoothing = v.toInt()) } }
+        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Btn(previewT(), enabled = cl.noiseProfile != null && !cl.busy) { cl.previewNoise(scope ?: (ed.viewStart to ed.viewStart + ed.visibleDuration)) }
+            Btn(applyT(), primary = true, enabled = cl.noiseProfile != null && !cl.busy) { cl.reduceNoise(scope) }
+        }
     }
 
     Divider()

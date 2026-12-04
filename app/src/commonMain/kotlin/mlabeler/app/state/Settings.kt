@@ -89,6 +89,8 @@ data class LayoutSettings(
     /** Sections of the details panel: their order and the folded ones. */
     val inspectorOrder: List<String> = emptyList(),
     val inspectorFolded: Set<String> = emptySet(),
+    /** Sections of the sound tools (clean-up) that are folded; a saved layout without it has none folded. */
+    val cleanFolded: Set<String> = emptySet(),
     /** A whole side of panels folded away (the buttons at the ends of the top bar). */
     val leftCollapsed: Boolean = false,
     val rightCollapsed: Boolean = false,
