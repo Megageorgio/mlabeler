@@ -1,12 +1,12 @@
 {
- "name": "MCFL-multi13-s",
+ "name": "MCFL-multi14-m",
  "format": "mcfl-v1",
  "sample_rate": 16000,
  "n_fft": 400,
  "hop": 160,
  "n_mels": 80,
  "frame_sec": 0.02,
- "channels": 256,
+ "channels": 384,
  "kernel": 15,
  "expand": 2,
  "dilations": [
@@ -184,6 +184,49 @@
   "B-van",
   "B-ve",
   "B-vf",
+  "B-vi_CH",
+  "B-vi_K",
+  "B-vi_M",
+  "B-vi_N",
+  "B-vi_NG",
+  "B-vi_NH",
+  "B-vi_P",
+  "B-vi_T",
+  "B-vi_W",
+  "B-vi_Y",
+  "B-vi_a",
+  "B-vi_ah",
+  "B-vi_ao",
+  "B-vi_ax",
+  "B-vi_b",
+  "B-vi_ch",
+  "B-vi_d",
+  "B-vi_e",
+  "B-vi_eh",
+  "B-vi_eu",
+  "B-vi_g",
+  "B-vi_h",
+  "B-vi_i",
+  "B-vi_k",
+  "B-vi_kh",
+  "B-vi_l",
+  "B-vi_m",
+  "B-vi_n",
+  "B-vi_ng",
+  "B-vi_nh",
+  "B-vi_o",
+  "B-vi_p",
+  "B-vi_ph",
+  "B-vi_s",
+  "B-vi_t",
+  "B-vi_th",
+  "B-vi_tr",
+  "B-vi_u",
+  "B-vi_v",
+  "B-vi_w",
+  "B-vi_x",
+  "B-vi_y",
+  "B-vi_z",
   "B-vn",
   "B-vtrash",
   "B-vy",
@@ -363,6 +406,49 @@
   "I-van",
   "I-ve",
   "I-vf",
+  "I-vi_CH",
+  "I-vi_K",
+  "I-vi_M",
+  "I-vi_N",
+  "I-vi_NG",
+  "I-vi_NH",
+  "I-vi_P",
+  "I-vi_T",
+  "I-vi_W",
+  "I-vi_Y",
+  "I-vi_a",
+  "I-vi_ah",
+  "I-vi_ao",
+  "I-vi_ax",
+  "I-vi_b",
+  "I-vi_ch",
+  "I-vi_d",
+  "I-vi_e",
+  "I-vi_eh",
+  "I-vi_eu",
+  "I-vi_g",
+  "I-vi_h",
+  "I-vi_i",
+  "I-vi_k",
+  "I-vi_kh",
+  "I-vi_l",
+  "I-vi_m",
+  "I-vi_n",
+  "I-vi_ng",
+  "I-vi_nh",
+  "I-vi_o",
+  "I-vi_p",
+  "I-vi_ph",
+  "I-vi_s",
+  "I-vi_t",
+  "I-vi_th",
+  "I-vi_tr",
+  "I-vi_u",
+  "I-vi_v",
+  "I-vi_w",
+  "I-vi_x",
+  "I-vi_y",
+  "I-vi_z",
   "I-vn",
   "I-vtrash",
   "I-vy",
@@ -396,8 +482,9 @@
   "nan": 8,
   "pt": 9,
   "ru": 10,
-  "yue": 11,
-  "zh": 12
+  "vi": 11,
+  "yue": 12,
+  "zh": 13
  },
  "lang_phonemes": {
   "de": [
@@ -455,6 +542,7 @@
    "dh",
    "dz",
    "e",
+   "exh",
    "f",
    "g",
    "gj",
@@ -898,6 +986,56 @@
    "zh",
    "zy"
   ],
+  "vi": [
+   "AP",
+   "SP",
+   "cl",
+   "exh",
+   "vf",
+   "vi_CH",
+   "vi_K",
+   "vi_M",
+   "vi_N",
+   "vi_NG",
+   "vi_NH",
+   "vi_P",
+   "vi_T",
+   "vi_W",
+   "vi_Y",
+   "vi_a",
+   "vi_ah",
+   "vi_ao",
+   "vi_ax",
+   "vi_b",
+   "vi_ch",
+   "vi_d",
+   "vi_e",
+   "vi_eh",
+   "vi_eu",
+   "vi_g",
+   "vi_h",
+   "vi_i",
+   "vi_k",
+   "vi_kh",
+   "vi_l",
+   "vi_m",
+   "vi_n",
+   "vi_ng",
+   "vi_nh",
+   "vi_o",
+   "vi_p",
+   "vi_ph",
+   "vi_s",
+   "vi_t",
+   "vi_th",
+   "vi_tr",
+   "vi_u",
+   "vi_v",
+   "vi_w",
+   "vi_x",
+   "vi_y",
+   "vi_z"
+  ],
   "yue": [
    "AP",
    "K",
@@ -953,6 +1091,7 @@
    "an",
    "ang",
    "ao",
+   "axh",
    "b",
    "c",
    "ch",
@@ -967,6 +1106,7 @@
    "f",
    "g",
    "h",
+   "hx",
    "i",
    "i0",
    "ia",
@@ -983,6 +1123,7 @@
    "k",
    "l",
    "m",
+   "mlem",
    "n",
    "o",
    "ong",
@@ -1237,10 +1378,139 @@
   },
   "it_h": {
    "it": "h"
+  },
+  "vi_CH": {
+   "vi": "CH"
+  },
+  "vi_K": {
+   "vi": "K"
+  },
+  "vi_M": {
+   "vi": "M"
+  },
+  "vi_N": {
+   "vi": "N"
+  },
+  "vi_NG": {
+   "vi": "NG"
+  },
+  "vi_NH": {
+   "vi": "NH"
+  },
+  "vi_P": {
+   "vi": "P"
+  },
+  "vi_T": {
+   "vi": "T"
+  },
+  "vi_W": {
+   "vi": "W"
+  },
+  "vi_Y": {
+   "vi": "Y"
+  },
+  "vi_a": {
+   "vi": "a"
+  },
+  "vi_ah": {
+   "vi": "ah"
+  },
+  "vi_ao": {
+   "vi": "ao"
+  },
+  "vi_ax": {
+   "vi": "ax"
+  },
+  "vi_b": {
+   "vi": "b"
+  },
+  "vi_ch": {
+   "vi": "ch"
+  },
+  "vi_d": {
+   "vi": "d"
+  },
+  "vi_e": {
+   "vi": "e"
+  },
+  "vi_eh": {
+   "vi": "eh"
+  },
+  "vi_eu": {
+   "vi": "eu"
+  },
+  "vi_g": {
+   "vi": "g"
+  },
+  "vi_h": {
+   "vi": "h"
+  },
+  "vi_i": {
+   "vi": "i"
+  },
+  "vi_k": {
+   "vi": "k"
+  },
+  "vi_kh": {
+   "vi": "kh"
+  },
+  "vi_l": {
+   "vi": "l"
+  },
+  "vi_m": {
+   "vi": "m"
+  },
+  "vi_n": {
+   "vi": "n"
+  },
+  "vi_ng": {
+   "vi": "ng"
+  },
+  "vi_nh": {
+   "vi": "nh"
+  },
+  "vi_o": {
+   "vi": "o"
+  },
+  "vi_p": {
+   "vi": "p"
+  },
+  "vi_ph": {
+   "vi": "ph"
+  },
+  "vi_s": {
+   "vi": "s"
+  },
+  "vi_t": {
+   "vi": "t"
+  },
+  "vi_th": {
+   "vi": "th"
+  },
+  "vi_tr": {
+   "vi": "tr"
+  },
+  "vi_u": {
+   "vi": "u"
+  },
+  "vi_v": {
+   "vi": "v"
+  },
+  "vi_w": {
+   "vi": "w"
+  },
+  "vi_x": {
+   "vi": "x"
+  },
+  "vi_y": {
+   "vi": "y"
+  },
+  "vi_z": {
+   "vi": "z"
   }
  },
  "decode": {
-  "viterbi_bias": 1.0,
+  "viterbi_bias": 2.0,
   "silence_threshold": 0.005,
   "min_silence_sec": 0.5,
   "silence_label": "SP",

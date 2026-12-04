@@ -11,6 +11,7 @@ import mlabeler.core.mcfl.Mcfl
 external object InferenceBridge {
     fun install(run: (String, Int, String, String, Boolean) -> Unit)
     fun config(): String
+    fun bigram(): String
     fun weights(): String
     fun progress(value: Double)
     fun result(value: String)
@@ -23,7 +24,7 @@ fun main() {
     InferenceBridge.install { binary, rate, language, knownJson, confidence ->
         scope.launch {
             try {
-                val m = model ?: Mcfl(InferenceBridge.config(), InferenceBridge.weights().binaryBytes()).also { model = it }
+                val m = model ?: Mcfl(InferenceBridge.config(), InferenceBridge.weights().binaryBytes(), InferenceBridge.bigram().ifEmpty { null }).also { model = it }
                 val bytes = binary.binaryBytes()
                 val audio = Audio(rate, FloatArray(bytes.size / 4) { i ->
                     var bits = 0

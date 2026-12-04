@@ -26,8 +26,8 @@ import kotlin.test.fail
 /** Very short, silent and unusual recordings must not crash or hang any analysis. */
 class ShortAudioTest {
     private val model by lazy {
-        val dir = File("../app/builtin/mcfl/MCFL_multi13_s_v0.0.1")
-        Mcfl(File(dir, "model.json").readText(), File(dir, "model.safetensors").readBytes())
+        val dir = File("../app/builtin/mcfl/MCFL_multi14_m_v0.0.1")
+        Mcfl(File(dir, "model.json").readText(), File(dir, "model.safetensors").readBytes(), File(dir, "bigram.json").readText())
     }
 
     private fun tone(n: Int, sr: Int) = Audio(sr, FloatArray(n) { (0.5 * sin(2 * PI * 220 * it / sr)).toFloat() })

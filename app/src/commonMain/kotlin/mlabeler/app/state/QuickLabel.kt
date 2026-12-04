@@ -19,12 +19,12 @@ import mlabeler.core.model.LabelDoc
  * phone, and the result goes straight into the labels (Ctrl+Z undoes it).
  */
 object QuickLabel {
-    const val MODEL = "MCFL_multi13_s_v0.0.1"
-    /** The release files of the model (github.com/Megageorgio/MCFL, release Multi13_v0.0.1). */
+    const val MODEL = "MCFL_multi14_m_v0.0.1"
+    /** The release files of the model (github.com/Megageorgio/MCFL, release Multi14_v0.0.1, with its bigram.json). */
     private const val DIR = "mcfl/$MODEL"
 
     /** The model's languages. */
-    val codes = listOf("de", "el", "en", "es", "fr", "it", "ja", "ko", "nan", "pt", "ru", "yue", "zh")
+    val codes = listOf("de", "el", "en", "es", "fr", "it", "ja", "ko", "nan", "pt", "ru", "vi", "yue", "zh")
 
     /** The languages with their names in the language of the interface, by name. */
     fun languages(): List<Pair<String, String>> = codes.map { it to mlabeler.app.i18n.LanguageNames.of(it) }.sortedBy { it.second.lowercase() }
@@ -48,7 +48,8 @@ object QuickLabel {
         model ?: withContext(Dispatchers.Default) {
             val config = builtinAsset("$DIR/model.json") ?: return@withContext null
             val weights = builtinAsset("$DIR/model.safetensors") ?: return@withContext null
-            Mcfl(config.decodeToString(), weights)
+            // bigram.json: the phoneme transitions of the release (optional, the model works without it)
+            Mcfl(config.decodeToString(), weights, builtinAsset("$DIR/bigram.json")?.decodeToString())
         }.also { model = it }
     }
 

@@ -9,7 +9,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -35,7 +37,11 @@ import kotlin.math.sin
  * (model.json + model.safetensors, fp16 weights with the batch norms folded in); the decoding is that of the
  * repository's mcfl_infer.py.
  */
-class Mcfl(config: String, weights: ByteArray) {
+class Mcfl(config: String, weights: ByteArray, bigramJson: String? = null) {
+    /** bigram.json of the package: per language the phoneme transitions added to the Viterbi (null: none). */
+    private val bigram: JsonObject? = bigramJson?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
+        ?.takeIf { (it["version"]?.jsonPrimitive?.intOrNull ?: 1) == 1 }
+
     /** [confidence]: the mean probability of the label over its frames (0..1), when asked for. */
     data class Segment(val start: Double, val end: Double, val label: String, val confidence: Float? = null)
 
@@ -457,6 +463,8 @@ class Mcfl(config: String, weights: ByteArray) {
         private val phones: List<String>
         private val bIdx: IntArray
         private val iIdx: IntArray
+        private val trans: Array<DoubleArray>?   // lam * log P(y | x) of the language, null: decoded without the bigram
+        private val bgBias: Double?
 
         init {
             val keep = phonemes(language) + shared
@@ -465,12 +473,23 @@ class Mcfl(config: String, weights: ByteArray) {
             phones = sub.filter { it.startsWith("B-") && "I-${it.drop(2)}" in sub }.map { it.drop(2) }
             bIdx = phones.map { idx[sub.indexOf("B-$it")] }.toIntArray()
             iIdx = phones.map { idx[sub.indexOf("I-$it")] }.toIntArray()
+            val entry = bigram?.get("langs")?.jsonObject?.get(language)?.jsonObject
+            val lam = entry?.get("lam")?.jsonPrimitive?.doubleOrNull ?: 0.0
+            if (entry != null && lam > 0.0 && phones.isNotEmpty()) {
+                trans = bigramTrans(phones, entry, bigram?.get("smooth")?.jsonPrimitive?.doubleOrNull ?: 5.0, lam)
+                bgBias = entry["bias"]?.jsonPrimitive?.doubleOrNull
+            } else {
+                trans = null
+                bgBias = null
+            }
         }
 
         fun decode(lp: FloatArray, off: FloatArray, t: Int, audio: FloatArray): List<Segment> {
             val nl = labels.size
             val fd = fd()
-            val (isB, ph) = viterbi(lp, nl, t, decode["viterbi_bias"]?.jsonPrimitive?.double ?: 5.0)
+            // with the bigram the bias tuned together with it replaces the package one
+            val bias = (if (trans != null) bgBias else null) ?: decode["viterbi_bias"]?.jsonPrimitive?.double ?: 5.0
+            val (isB, ph) = viterbi(lp, nl, t, bias)
             val segs = ArrayList<Segment>()
             var start = 0
             for (i in 1..t) {
@@ -491,6 +510,7 @@ class Mcfl(config: String, weights: ByteArray) {
         private fun viterbi(lp: FloatArray, nl: Int, t: Int, bias: Double): Pair<BooleanArray, IntArray> {
             val n = phones.size
             if (t == 0 || n == 0) return BooleanArray(t) to IntArray(t)
+            if (trans != null) return viterbiTrans(lp, nl, t, bias, trans)
             val lb = DoubleArray(n); val li = DoubleArray(n)
             fun row(f: Int) {
                 // log-softmax over the columns of the language's B- and I- tags
@@ -526,6 +546,50 @@ class Mcfl(config: String, weights: ByteArray) {
                 if (f == 0) break
                 if (state < n) state = backAny[f]
                 else if (fromB[f][state - n]) state -= n
+            }
+            return BooleanArray(t) { path[it] < n } to IntArray(t) { path[it] % n }
+        }
+
+        /** The same tag rules, B-y entered from the best of B-x / I-x of every x plus trans[x][y] (O(frames x phonemes^2)). */
+        private fun viterbiTrans(lp: FloatArray, nl: Int, t: Int, bias: Double, tr: Array<DoubleArray>): Pair<BooleanArray, IntArray> {
+            val n = phones.size
+            val lb = DoubleArray(n); val li = DoubleArray(n)
+            fun row(f: Int) {
+                var m = Double.NEGATIVE_INFINITY
+                for (j in 0 until n) { m = max(m, lp[f * nl + bIdx[j]].toDouble()); m = max(m, lp[f * nl + iIdx[j]].toDouble()) }
+                var s = 0.0
+                for (j in 0 until n) s += exp(lp[f * nl + bIdx[j]] - m) + exp(lp[f * nl + iIdx[j]] - m)
+                val lse = m + ln(s)
+                for (j in 0 until n) { lb[j] = lp[f * nl + bIdx[j]] - lse; li[j] = lp[f * nl + iIdx[j]] - lse }
+            }
+            val stay = ln(bias)
+            row(0)
+            var sb = DoubleArray(n) { -ln(n.toDouble()) + lb[it] }
+            var si = DoubleArray(n) { Double.NEGATIVE_INFINITY }
+            val back = ShortArray(t * n)          // the state (0..2n-1) that B-y came from
+            val fromB = BooleanArray(t * n)
+            val e = DoubleArray(n)
+            for (f in 1 until t) {
+                row(f)
+                for (x in 0 until n) { val fb = sb[x] > si[x]; fromB[f * n + x] = fb; e[x] = if (fb) sb[x] else si[x] }
+                val nsb = DoubleArray(n); val nsi = DoubleArray(n)
+                for (y in 0 until n) {
+                    var j = 0; var m = e[0] + tr[0][y]
+                    for (x in 1 until n) { val c = e[x] + tr[x][y]; if (c > m) { m = c; j = x } }
+                    back[f * n + y] = (if (fromB[f * n + j]) j else n + j).toShort()
+                    nsb[y] = m + lb[y]
+                    nsi[y] = e[y] + stay + li[y]
+                }
+                sb = nsb; si = nsi
+            }
+            val jb = argmax(sb); val ji = argmax(si)
+            var state = if (sb[jb] >= si[ji]) jb else n + ji
+            val path = IntArray(t)
+            for (f in t - 1 downTo 0) {
+                path[f] = state
+                if (f == 0) break
+                if (state < n) state = back[f * n + state].toInt()
+                else if (fromB[f * n + state - n]) state -= n
             }
             return BooleanArray(t) { path[it] < n } to IntArray(t) { path[it] % n }
         }
@@ -584,6 +648,23 @@ class Mcfl(config: String, weights: ByteArray) {
     }
 
     companion object {
+        /** lam * log P(y | x) over [phones] from the counts of bigram.json (add-smooth toward the smoothed unigram of y). */
+        private fun bigramTrans(phones: List<String>, entry: JsonObject, smooth: Double, lam: Double): Array<DoubleArray> {
+            val n = phones.size
+            val pid = phones.withIndex().associate { (i, p) -> p to i }
+            val names = entry["phones"]!!.jsonArray.map { it.jsonPrimitive.content }
+            val cnt = Array(n) { DoubleArray(n) }
+            for (item in entry["counts"]!!.jsonArray) {
+                val r = item.jsonArray
+                val a = pid[names[r[0].jsonPrimitive.int]] ?: continue
+                val b = pid[names[r[1].jsonPrimitive.int]] ?: continue
+                cnt[a][b] += r[2].jsonPrimitive.double
+            }
+            val col = DoubleArray(n); val rowSum = DoubleArray(n); var total = 0.0
+            for (a in 0 until n) for (b in 0 until n) { col[b] += cnt[a][b]; rowSum[a] += cnt[a][b]; total += cnt[a][b] }
+            return Array(n) { a -> DoubleArray(n) { b -> lam * ln((cnt[a][b] + smooth * ((col[b] + 1) / (total + n))) / (rowSum[a] + smooth)) } }
+        }
+
         private fun le16(b: ByteArray, i: Int) = (b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8)
         private fun le32(b: ByteArray, i: Int) = le16(b, i) or (le16(b, i + 2) shl 16)
 

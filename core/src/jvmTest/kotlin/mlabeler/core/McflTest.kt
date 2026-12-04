@@ -22,8 +22,11 @@ import kotlin.test.assertTrue
  * the same synthetic sound with model.onnx in fp32).
  */
 class McflTest {
-    private val dir = File("../app/builtin/mcfl/MCFL_multi13_s_v0.0.1")
+    private val dir = File("../app/builtin/mcfl/MCFL_multi14_m_v0.0.1")
+    /** Without the bigram: the plain decoder, as in the golden "segments". */
     private val model by lazy { Mcfl(File(dir, "model.json").readText(), File(dir, "model.safetensors").readBytes()) }
+    /** With the release's bigram.json: the golden "segments_bigram". */
+    private val withBigram by lazy { Mcfl(File(dir, "model.json").readText(), File(dir, "model.safetensors").readBytes(), File(dir, "bigram.json").readText()) }
     private val golden by lazy { Json.parseToJsonElement(javaClass.getResource("/mcfl-golden.json")!!.readText()).jsonObject }
 
     private fun synth(): Audio {
@@ -39,13 +42,13 @@ class McflTest {
 
     @Test
     fun languagesAndLabels() {
-        assertEquals(listOf("de", "el", "en", "es", "fr", "it", "ja", "ko", "nan", "pt", "ru", "yue", "zh"), model.languages)
-        assertEquals(359, model.labels.size)
+        assertEquals(listOf("de", "el", "en", "es", "fr", "it", "ja", "ko", "nan", "pt", "ru", "vi", "yue", "zh"), model.languages)
+        assertEquals(445, model.labels.size)
     }
 
     @Test
     fun framesMatchOnnx() = runBlocking {
-        for (lang in listOf("ru", "ja")) {
+        for (lang in listOf("ru", "ja", "vi", "zh")) {
             val g = golden["frames"]!!.jsonObject[lang]!!.jsonObject
             val (lp, off) = model.debugFrames(synth(), lang)
             val nl = model.labels.size
@@ -75,8 +78,18 @@ class McflTest {
     }
 
     @Test
+    fun segmentsWithBigramMatchPython() = runBlocking {
+        for ((lang, segs) in golden["segments_bigram"]!!.jsonObject) {
+            val want = segs.jsonArray.map { s -> s.jsonArray.let { Triple(it[0].jsonPrimitive.double, it[1].jsonPrimitive.double, it[2].jsonPrimitive.content) } }
+            val got = withBigram.label(synth(), lang, threads = 2)
+            assertEquals(want.map { it.third }, got.map { it.label }, lang)
+            for ((w, s) in want.zip(got)) assertTrue(abs(w.first - s.start) < 0.005 && abs(w.second - s.end) < 0.005, "$lang: $w vs $s")
+        }
+    }
+
+    @Test
     fun segmentsMatchPython() = runBlocking {
-        for (lang in listOf("ru", "ja")) {
+        for (lang in listOf("ru", "ja", "vi", "zh")) {
             val want = golden["segments"]!!.jsonObject[lang]!!.jsonArray.map { s -> s.jsonArray.let { Triple(it[0].jsonPrimitive.double, it[1].jsonPrimitive.double, it[2].jsonPrimitive.content) } }
             val got = model.label(synth(), lang, threads = 2)
             assertEquals(want.map { it.third }, got.map { it.label }, lang)
