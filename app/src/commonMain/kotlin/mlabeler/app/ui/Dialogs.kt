@@ -569,6 +569,7 @@ private fun SettingsPage(app: AppState, section: Section, modifier: Modifier, fo
                     }
                     if (s.edit.follow == "keep") ValueSlider(PlayTitles.followAt(), s.edit.followAt, 0f..1f, "%", factor = 100f, default = dE.followAt) { v -> app.update { it.copy(edit = it.edit.copy(followAt = v)) } }
                     ValueSlider(S.speedSetting(), s.edit.speed, 0.1f..1f, "×", decimals = 2, default = dE.speed) { v -> app.update { it.copy(edit = it.edit.copy(speed = (v * 100).roundToInt() / 100f)) } }
+                    SwitchRow(S.playbackFades(), s.edit.playbackFades) { v -> app.update { it.copy(edit = it.edit.copy(playbackFades = v)) } }
                     SwitchRow(S.playOnDrag(), s.edit.playOnDrag) { v -> app.update { it.copy(edit = it.edit.copy(playOnDrag = v)) } }
                     SwitchRow(S.otoLocked(), s.edit.otoLockedDrag) { v -> app.update { it.copy(edit = it.edit.copy(otoLockedDrag = v)) } }
                     OtoAfterEdit(app)
@@ -1362,8 +1363,8 @@ internal object SettingsHelp {
             h("Spectrogram", S.dbRange, "Anything quieter is drawn as the darkest colour. Lower shows more of the quiet sound and noise.",
                 "Всё тише этого рисуется самым тёмным цветом. Ниже — видно больше тихих звуков и шума."),
             h("Spectrogram", S.dbTop, "Anything louder is drawn as the brightest colour.", "Всё громче этого рисуется самым ярким цветом."),
-            h("Spectrogram", S.maxFrequency, "The top of the spectrogram. Singing is mostly below 8 kHz; consonants like s and sh go higher.",
-                "Верх спектрограммы. Пение в основном ниже 8 кГц, согласные вроде s и sh — выше."),
+            h("Spectrogram", S.maxFrequency, "The top of the spectrogram. The picture is always computed up to 24 kHz (or half the sample rate of the file); this only crops it, and by default shows everything. Singing is mostly below 8 kHz and consonants like s and sh go higher: lower it to see the voice larger.",
+                "Верх спектрограммы. Расчёт всегда идёт до 24 кГц (или до половины частоты дискретизации файла), значение лишь обрезает картинку; по умолчанию виден весь диапазон. Пение в основном ниже 8 кГц, согласные вроде s и sh — выше: уменьшите значение, чтобы крупнее видеть голос."),
 
             h("Editing", S.nudgeStep, "How far the arrow keys move a selected boundary (Shift: more).", "На сколько стрелки сдвигают выбранную границу (с Shift — больше)."),
             h("Editing", S.minInterval, "A boundary can't come closer than this to its neighbours, so no part becomes empty.", "Граница не подойдёт к соседней ближе этого, чтобы ни одна часть не стала пустой."),
@@ -1375,6 +1376,8 @@ internal object SettingsHelp {
             h("Editing", snapZeroT, "A boundary placed or dragged by hand moves to the nearest point within 3 ms where the waveform crosses zero, so cut segments don't click.",
                 "Граница, поставленная или сдвинутая вручную, смещается в ближайшую точку (до 3 мс), где волна проходит через ноль, — чтобы нарезанные сегменты не щёлкали."),
             h("Editing", PlayTitles.volume, "Playback volume of the program (the files don't change).", "Громкость воспроизведения в программе (файлы не меняются)."),
+            h("Editing", S.playbackFades, "A played part starts and ends with a 3 ms fade, and playback that is cut off fades out too, so the edges do not click. Turn it off to hear the part exactly as it is: the edge is then a click you can place a mark by. This is not the Smooth start/end of Cleanup, which change the file.",
+                "Воспроизведение части начинается и заканчивается коротким (3 мс) нарастанием и спадом, а оборванное воспроизведение тоже плавно затихает, чтобы на краях не было щелчков. Выключите, чтобы слышать часть как есть: на границе будет щелчок, по которому удобно ставить метки. Это не «Плавное начало/конец» из очистки: те меняют файл."),
             h("Editing", PlayTitles.followAt, "Where the playhead stays when the view scrolls smoothly during playback.", "Где находится курсор воспроизведения, когда вид плавно прокручивается за ним."),
             h("Editing", S.speedSetting, "Slower playback with the same pitch, to hear fast phonemes.", "Замедленное воспроизведение без изменения высоты — чтобы расслышать быстрые фонемы."),
             h("Editing", S.playOnDrag, "A short part around the boundary plays while it is dragged.", "Во время перетаскивания границы воспроизводится короткий фрагмент вокруг неё."),

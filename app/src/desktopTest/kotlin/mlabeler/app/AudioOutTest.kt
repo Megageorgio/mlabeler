@@ -90,6 +90,37 @@ class AudioOutTest {
         } finally { out.release() }
     }
 
+    @Test fun withFadesOffARangeIsWrittenAsItIsFromTheFirstToTheLastFrame() {
+        lateinit var line: FakeLine
+        val out = AudioOut({ FakeLine(it).also { l -> line = l } }, 10_000L, 0.003, { false })
+        try {
+            val rate = 16000
+            val audio = Audio(rate, FloatArray(1600) { 0.5f })
+            out.play(audio, 100, 900, false)
+            waitUntil { !out.isPlaying }
+            val s = line.snapshot()
+            val full = (0.5f * 32767).toInt().toShort()
+            assertTrue(s.subList(0, 800).all { it == full }, "no ramp at the start and none at the end")
+            assertTrue(s.drop(800).all { it == 0.toShort() }, "silence after the range")
+        } finally { out.release() }
+    }
+
+    @Test fun withFadesOffACutOffRangeStopsAtOnceWithoutAFadeOut() {
+        lateinit var line: FakeLine
+        val out = AudioOut({ FakeLine(it).also { l -> line = l } }, 10_000L, 0.003, { false })
+        try {
+            val audio = Audio(8000, FloatArray(80000) { 0.5f })
+            out.play(audio, 0, 80000, true)
+            waitUntil { out.position() > 400 }
+            out.stop()
+            Thread.sleep(150)
+            val s = line.snapshot()
+            val full = (0.5f * 32767).toInt().toShort()
+            assertTrue(s.isNotEmpty())
+            assertTrue(s.all { it == full }, "only the sound as it is: no ramp in, no ramp out")
+        } finally { out.release() }
+    }
+
     @Test fun replacingARangeFadesTheOldOneAndCountsFromTheNewStart() {
         lateinit var line: FakeLine
         val out = AudioOut({ FakeLine(it).also { l -> line = l } }, 10_000L, 0.003)

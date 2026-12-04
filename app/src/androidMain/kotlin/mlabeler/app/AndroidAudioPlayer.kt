@@ -27,6 +27,8 @@ internal class AndroidAudioPlayer(
     private val onFailure: (Exception) -> Unit = {},
     private val idleMillis: Long = 10_000L,
     private val fadeSeconds: Double = 0.003,
+    // asked when a range starts: off = the exact edge, no ramps
+    private val fadesOn: () -> Boolean = { true },
 ) {
     /** AudioTrack exposes an unsigned 32-bit frame counter which can wrap during a long loop. */
     private class Head(val track: PlaybackTrack) {
@@ -48,7 +50,7 @@ internal class AndroidAudioPlayer(
         }
     }
 
-    private class Range(val audio: Audio, val from: Int, val length: Int, val loop: Boolean) {
+    private class Range(val audio: Audio, val from: Int, val length: Int, val loop: Boolean, val fades: Boolean) {
         @Volatile var head: Head? = null
         // where in the track's frame counter the first frame of the range plays; -1 until the writer took it
         @Volatile var startFrame = -1L
@@ -65,7 +67,7 @@ internal class AndroidAudioPlayer(
         require(audio.sampleRate > 0) { "Invalid sample rate" }
         require(from >= 0 && to >= from && to <= audio.samples.size) { "Invalid playback range" }
         if (from == to) return stop()
-        val r = Range(audio, from, to - from, loop)
+        val r = Range(audio, from, to - from, loop, fadesOn())
         active.set(r)
         submit(Request(r))
     }
@@ -120,7 +122,7 @@ internal class AndroidAudioPlayer(
         var lastHead = -1L
 
         fun put(k: Int, v: Float) { buf[k] = (v.coerceIn(-1f, 1f) * 32767).toInt().toShort() }
-        fun fadeFrames(r: Range) = minOf((r.audio.sampleRate * fadeSeconds).toInt(), buf.size, r.length / 2)
+        fun fadeFrames(r: Range) = if (r.fades) minOf((r.audio.sampleRate * fadeSeconds).toInt(), buf.size, r.length / 2) else 0
         fun checkProgress() =
             check(System.nanoTime() - lastProgress < 10_000_000_000L) { "Audio output stopped responding" }
         /** Hands [buf] to the device; false while it has no room (a non-blocking write takes what fits). */

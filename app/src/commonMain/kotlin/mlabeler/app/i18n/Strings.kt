@@ -173,6 +173,7 @@ object S {
     val colors = L("Colours", "Цвета")
     val brightness = L("Brightness", "Яркость")
     val contrast = L("Contrast", "Контраст")
+    val playbackFades = L("Short fades at playback edges", "Короткие затухания на границах воспроизведения")
     val maxFrequency = L("Highest frequency, Hz", "Верхняя частота, Гц")
     val shortcuts = L("Shortcuts", "Сочетания клавиш")
     val checks = L("Checks", "Проверки")

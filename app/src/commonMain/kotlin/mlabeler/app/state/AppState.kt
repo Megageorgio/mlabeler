@@ -279,6 +279,7 @@ class AppState(private val scope: CoroutineScope) {
         runCatching { mlabeler.app.theme.ThemeFiles.load(Platform.dataDir()) }
         mlabeler.app.ui.Keymap.load(settings.keymap)
         applyAudioFormats(settings)
+        PlaybackFades.enabled = settings.edit.playbackFades
         Lang.current = settings.language.ifEmpty { Platform.systemLanguage }.let { l -> if (Lang.available.any { it.first == l }) l else "en" }
         if (settings.setupDone) updater.checkAtStart()
         followPresence(scope)
@@ -299,6 +300,7 @@ class AppState(private val scope: CoroutineScope) {
         if (s == settings) return
         val formatsChanged = s.otherAudio != settings.otherAudio
         settings = s
+        PlaybackFades.enabled = s.edit.playbackFades
         if (s.language.isNotEmpty()) Lang.current = s.language
         if (formatsChanged) { applyAudioFormats(s); editor?.rescan() }
         saveSettingsLater()

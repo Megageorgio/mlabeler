@@ -138,10 +138,12 @@ actual class AudioOut internal constructor(
     private val openLine: (Int) -> PcmLine,
     private val idleMillis: Long,
     private val fadeSeconds: Double,
+    // asked when a range starts and when one is cut off: off = the exact edge, no ramps
+    private val fadesOn: () -> Boolean = { true },
 ) {
-    actual constructor() : this(::JavaSoundLine, 10_000L, 0.003)
+    actual constructor() : this(::JavaSoundLine, 10_000L, 0.003, { mlabeler.app.state.PlaybackFades.enabled })
 
-    private class Range(val audio: Audio, val from: Int, val length: Int, val loop: Boolean) {
+    private class Range(val audio: Audio, val from: Int, val length: Int, val loop: Boolean, val fades: Boolean) {
         @Volatile var line: PcmLine? = null
         // the line's frame position at which the first frame of the range plays; -1 until the writer took it
         @Volatile var startFrame = -1L
@@ -158,7 +160,7 @@ actual class AudioOut internal constructor(
         require(audio.sampleRate > 0) { "Invalid sample rate" }
         require(from >= 0 && to >= from && to <= audio.samples.size) { "Invalid playback range" }
         if (from == to) return stop()
-        val r = Range(audio, from, to - from, loop)
+        val r = Range(audio, from, to - from, loop, fadesOn())
         active.set(r)
         submit(Request(r))
     }
@@ -194,7 +196,7 @@ actual class AudioOut internal constructor(
         LockSupport.unpark(w)
     }
 
-    private fun fadeFrames(rate: Int, length: Int) = minOf((rate * fadeSeconds).toInt(), length / 2)
+    private fun fadeFrames(rate: Int, length: Int, fades: Boolean) = if (fades) minOf((rate * fadeSeconds).toInt(), length / 2) else 0
 
     private fun write() {
         val me = Thread.currentThread()
@@ -217,7 +219,7 @@ actual class AudioOut internal constructor(
         // continues [r] from frame [played] (where the device was before the flush) and ramps it down to silence,
         // so cutting it does not click
         fun fadeOut(l: PcmLine, r: Range, played: Long): Int {
-            if (played < 0 || (!r.loop && played >= r.length)) return 0
+            if (!fadesOn() || played < 0 || (!r.loop && played >= r.length)) return 0
             val n = minOf((r.audio.sampleRate * fadeSeconds).toInt(), l.available(), buf.size / 2)
             if (n <= 0) return 0
             var i = if (r.loop) played % r.length else played
@@ -304,7 +306,7 @@ actual class AudioOut internal constructor(
                 if (r.loop || written < r.length) {
                     if (free <= 0) { LockSupport.parkNanos(1_000_000); continue }
                     val n = if (r.loop) free else minOf(free.toLong(), r.length - written).toInt()
-                    val fi = fadeFrames(r.audio.sampleRate, r.length)
+                    val fi = fadeFrames(r.audio.sampleRate, r.length, r.fades)
                     for (k in 0 until n) {
                         val at = written + k
                         val i = if (r.loop) (at % r.length).toInt() else at.toInt()
