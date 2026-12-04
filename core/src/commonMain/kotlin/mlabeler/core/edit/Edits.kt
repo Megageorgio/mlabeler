@@ -208,6 +208,23 @@ object Edits {
         })
     }
 
+    /**
+     * Makes room for [length] seconds of silence at [at] in every tier: boundaries, notes and points strictly after
+     * [at] move later by [length]; what sits exactly at [at] stays, so the interval or note that contains [at] gets
+     * longer. The same on every layer as [removeTime].
+     */
+    fun insertTime(doc: LabelDoc, at: Double, length: Double): LabelDoc {
+        if (length <= 0) return doc
+        fun map(t: Double) = if (t > at + SAME_TIME) t + length else t
+        return doc.copy(tiers = doc.tiers.map { t ->
+            when (t) {
+                is IntervalTier -> t.copy(bounds = t.bounds.map { map(it) })
+                is NoteTier -> NoteTier(t.name, t.notes.map { n -> n.copy(start = map(n.start), end = map(n.end)) })
+                is PointTier -> PointTier(t.name, t.points.map { it.copy(time = map(it.time)) })
+            }
+        })
+    }
+
     /** Only [from, to] of the labels, moved to start at zero. */
     fun crop(doc: LabelDoc, from: Double, to: Double, duration: Double): LabelDoc {
         var d = doc
