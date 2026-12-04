@@ -588,13 +588,55 @@ fun Toggle(value: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Mod
         androidx.compose.foundation.layout.Box(modifier.size(42.dp, 26.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
                 androidx.compose.material3.Switch(value, onChange, Modifier.requiredSize(52.dp, 32.dp).scale(0.8f),
-                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent))
+                    colors = androidx.compose.material3.SwitchDefaults.colors(
+                        checkedTrackColor = c.accent, checkedThumbColor = c.onAccent,
+                        uncheckedTrackColor = switchOff(c).track, uncheckedThumbColor = switchOff(c).thumb, uncheckedBorderColor = switchOff(c).border,
+                    ))
             }
         }
         return
     }
     ClassicCheckMark(value, modifier.toggleable(value = value, role = Role.Checkbox, onValueChange = onChange))
 }
+
+/** What a switch that is off is drawn with: its track, its thumb and the frame of the track. */
+internal class SwitchOff(val track: Color, val thumb: Color, val border: Color)
+
+private fun flatOver(fg: Color, bg: Color): Color {
+    val a = fg.alpha
+    return Color(fg.red * a + bg.red * (1 - a), fg.green * a + bg.green * (1 - a), fg.blue * a + bg.blue * (1 - a), 1f)
+}
+
+private fun linearChannel(v: Float): Float =
+    if (v <= 0.03928f) v / 12.92f else kotlin.math.exp(2.4 * kotlin.math.ln((v + 0.055) / 1.055)).toFloat()
+
+private fun relativeLuminance(c: Color): Float = 0.2126f * linearChannel(c.red) + 0.7152f * linearChannel(c.green) + 0.0722f * linearChannel(c.blue)
+
+/** WCAG contrast ratio (1..21) of two solid colours. */
+internal fun contrastRatio(a: Color, b: Color): Float {
+    val la = relativeLuminance(a)
+    val lb = relativeLuminance(b)
+    return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+}
+
+/**
+ * The off look of a switch, from the theme's colours: the track is the muted ink mixed into the panel just far
+ * enough to stand out from it by 3:1 (the thumb is the panel's own colour, so it stands out from the track as much).
+ * The panel may be see-through: it is taken over the window background.
+ */
+internal fun switchOffColors(panel: Color, bg: Color, muted: Color, text: Color): SwitchOff {
+    val ground = flatOver(panel, flatOver(bg, Color.Black))
+    val ink = flatOver(muted, ground)
+    var track = ink
+    for (k in 8..20) {
+        val t = androidx.compose.ui.graphics.lerp(ground, ink, k / 20f)
+        if (contrastRatio(t, ground) >= 3.1f) { track = t; break }
+    }
+    if (contrastRatio(track, ground) < 3f) track = flatOver(text, ground)
+    return SwitchOff(track, ground, track)
+}
+
+private fun switchOff(c: mlabeler.app.theme.Tokens): SwitchOff = switchOffColors(c.panel, c.bg, c.muted, c.text)
 
 /** Visual part of a checkable row. The row owns the click and checkbox semantics. */
 @Composable
