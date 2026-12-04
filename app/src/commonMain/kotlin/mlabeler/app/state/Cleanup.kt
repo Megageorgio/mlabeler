@@ -36,6 +36,8 @@ data class CleanSettings(
     val brushSize: Float = 20f,
     val brushSoftness: Float = 0.6f,
     val brushReductionDb: Float = 40f,
+    /** Length of the silence put in by "Insert silence", ms. */
+    val silenceMs: Float = 500f,
 )
 
 /**
@@ -327,11 +329,11 @@ class Cleanup(private val ed: EditorState, private val app: AppState) {
         val it = ed.item ?: return@run
         if (ed.mode == Mode.Oto) { app.message(cutOto(), error = true); return@run }
         val w = withContext(Dispatchers.Default) { readEdit() } ?: return@run
-        val (from, to) = frames(range, w)
+        val (from, to) = cutSpan(range, w)
         if (to - from < 1) return@run
         if (to - from >= w.frames) { app.message(cutAll(), error = true); return@run }
         val before = w.bytes.copyOf()
-        val after = withContext(Dispatchers.Default) { w.withoutFrames(from, to, (w.sampleRate * 0.005).toInt()) }
+        val after = withContext(Dispatchers.Default) { w.withoutFrames(from, to, cutFade(w, from, to)) }
         val newDuration = (w.frames - (to - from)).toDouble() / w.sampleRate
         val labels = ed.doc?.let { d ->
             mlabeler.core.edit.Edits.fitToDuration(mlabeler.core.edit.Edits.removeTime(d, from.toDouble() / w.sampleRate, to.toDouble() / w.sampleRate), newDuration)
@@ -341,6 +343,28 @@ class Cleanup(private val ed: EditorState, private val app: AppState) {
         ed.selection = Selection.None
         ed.applyAudioEdit(it.audioPath, before, after, labels)
         app.message(cutDone.format(formatSeconds((to - from).toDouble() / w.sampleRate)))
+    }
+
+    /**
+     * Puts [seconds] of silence into the recording at [at] (seconds): the file gets longer, labels after the place move
+     * later, the label that contains it gets longer. Ctrl+Z undoes it; the first version of the file is kept.
+     */
+    fun insertSilence(at: Double, seconds: Double) = run("insert") {
+        val it = ed.item ?: return@run
+        if (ed.mode == Mode.Oto) { app.message(insertOto(), error = true); return@run }
+        val w = withContext(Dispatchers.Default) { readEdit() } ?: return@run
+        val count = (seconds * w.sampleRate).roundToInt()
+        if (count < 1) return@run
+        val frame = (at * w.sampleRate).roundToInt().coerceIn(0, w.frames)
+        val before = w.bytes.copyOf()
+        val after = withContext(Dispatchers.Default) { w.withInsertedSilence(frame, count) }
+        val sr = w.sampleRate.toDouble()
+        val labels = ed.doc?.let { d ->
+            mlabeler.core.edit.Edits.fitToDuration(mlabeler.core.edit.Edits.insertTime(d, frame / sr, count / sr), (w.frames + count) / sr)
+        }
+        keepOriginal(it.audioPath, before)
+        ed.applyAudioEdit(it.audioPath, before, after, labels)
+        app.message(silenceInserted.format(formatSeconds(count / sr)))
     }
 
     private suspend fun keepOriginal(path: String, bytes: ByteArray) = withContext(Dispatchers.Default) {
@@ -445,6 +469,25 @@ class Cleanup(private val ed: EditorState, private val app: AppState) {
             return c
         }
 
+        /**
+         * [range] (seconds) in frames of [w] for cutting out: an end within 1 ms of the file's start or end is taken to
+         * it, so a cut at the edge leaves nothing of the cut sound there.
+         */
+        internal fun cutSpan(range: Pair<Double, Double>, w: WavEdit): Pair<Int, Int> {
+            val near = (w.sampleRate / 1000).coerceAtLeast(1)
+            var from = (range.first * w.sampleRate).toInt().coerceIn(0, w.frames)
+            var to = (range.second * w.sampleRate).toInt().coerceIn(from, w.frames)
+            if (from <= near) from = 0
+            if (to >= w.frames - near) to = w.frames
+            return from to to
+        }
+
+        /** Crossfade of a cut, in frames: 5 ms inside the file, none at its start or end (there is nothing to join). */
+        internal fun cutFade(w: WavEdit, from: Int, to: Int): Int =
+            if (from == 0 || to == w.frames) 0 else (w.sampleRate * 0.005).toInt()
+
+        val silenceInserted = L("Silence put into the recording: {0}. Ctrl+Z undoes this.", "Вставлено тишины: {0}. Отмена — Ctrl+Z.")
+        val insertOto = L("Inserting silence would move every oto marker after it; it works with labels only", "Вставка тишины сдвинула бы все метки oto после неё; она работает только с разметкой")
         val brushDone = L("The painted sound is removed. Ctrl+Z undoes it.", "Закрашенный звук убран. Отмена — Ctrl+Z.")
         val brushNothing = L("Nothing changed: the painted part is silent already", "Ничего не изменилось: закрашенное и так тихое")
         val onlyWav = L("Only WAV recordings can be cleaned", "Очистка доступна только для WAV-записей")

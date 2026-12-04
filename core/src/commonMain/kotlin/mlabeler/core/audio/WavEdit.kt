@@ -110,6 +110,33 @@ class WavEdit(original: ByteArray) {
         return out
     }
 
+    /**
+     * The file with [count] frames of silence put in before frame [at] (clamped to the file): zero samples in every
+     * channel, which is silence in every supported format. Header, other chunks and all old samples stay; the RIFF and
+     * data sizes are updated.
+     */
+    fun withInsertedSilence(at: Int, count: Int): ByteArray {
+        if (rf64) throw AudioException("RF64 files can't be lengthened")
+        if (count <= 0) return bytes.copyOf()
+        val p = at.coerceIn(0, frames)
+        val frameBytes = bps * channels
+        val added = count.toLong() * frameBytes
+        val riff = le32(4).toLong() and 0xFFFFFFFFL
+        val data = le32(dataStart - 4).toLong() and 0xFFFFFFFFL
+        if (bytes.size + added > Int.MAX_VALUE - 16 || riff + added > 0xFFFFFFFFL || data + added > 0xFFFFFFFFL) {
+            throw AudioException("The recording would be too long for a WAV file")
+        }
+        val add = added.toInt()
+        val pos = dataStart + p * frameBytes
+        val out = ByteArray(bytes.size + add)
+        bytes.copyInto(out, 0, 0, pos)
+        bytes.copyInto(out, pos + add, pos, bytes.size)
+        fun put32(i: Int, v: Long) { for (k in 0 until 4) out[i + k] = (v shr (8 * k)).toByte() }
+        put32(4, riff + added)
+        put32(dataStart - 4, data + added)
+        return out
+    }
+
     /** A new file with only frames [from, to) of this one (same format and other chunks). */
     fun slice(from: Int, to: Int): ByteArray {
         val a = from.coerceIn(0, frames)
