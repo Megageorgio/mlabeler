@@ -42,11 +42,18 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
 import mlabeler.app.theme.T
 
 /**
- * A row that may be wider than its place: the mouse wheel scrolls it sideways, and arrows at the edges show that
- * there is more and move to it.
+ * A row that may be wider than its place: the mouse wheel scrolls it sideways, and round arrows at the edges show
+ * that there is more and move to it.
  */
 @Composable
 fun ScrollRow(
@@ -55,10 +62,10 @@ fun ScrollRow(
     horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val c = T.c
     val scope = rememberCoroutineScope()
+    var viewport by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
     Box(
-        modifier.pointerInput(state) {
+        modifier.onSizeChanged { viewport = it.width }.pointerInput(state) {
             awaitPointerEventScope {
                 while (true) {
                     val ev = awaitPointerEvent(PointerEventPass.Initial)
@@ -74,28 +81,65 @@ fun ScrollRow(
         },
     ) {
         Row(Modifier.horizontalScroll(state), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = horizontalArrangement, content = content)
-        val step = with(LocalDensity.current) { 240.dp.toPx() }
-        @Composable
-        fun androidx.compose.foundation.layout.BoxScope.Arrow(left: Boolean) {
-            val fade = if (left) listOf(c.panel, c.panel, c.panel.copy(alpha = 0f)) else listOf(c.panel.copy(alpha = 0f), c.panel, c.panel)
-            Box(
-                Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd).width(28.dp).fillMaxHeight()
-                    .background(Brush.horizontalGradient(fade))
-                    .clickable { scope.launch { state.animateScrollBy(if (left) -step else step) } },
-                contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd,
-            ) {
-                Icon(if (left) Icons.left else Icons.right, null, tint = c.text, modifier = Modifier.padding(horizontal = 2.dp).width(18.dp))
-            }
-        }
-        // matchParentSize: the arrows take the row's height without making it taller
-        if (state.value > 0 || state.value < state.maxValue) Box(Modifier.matchParentSize()) {
-            if (state.value > 0) Arrow(true)
-            if (state.value < state.maxValue) Arrow(false)
-        }
+        ScrollEdges(state, viewport)
     }
 }
 
 private suspend fun ScrollState.animateScrollBy(d: Float) = animateScrollTo((value + d).toInt().coerceIn(0, maxValue))
+
+/**
+ * Edges of a toolbar that does not fit: a soft fade with a round arrow on the side that has more (a click
+ * moves by most of the visible width) and a thin line under the row showing which part is in view.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.ScrollEdges(state: ScrollState, viewport: Int) {
+    if (state.maxValue == 0) return
+    val c = T.c
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val page = (viewport * 0.7f).coerceAtLeast(with(density) { 160.dp.toPx() })
+    Box(Modifier.matchParentSize()) {
+        @Composable
+        fun Edge(left: Boolean) {
+            val clear = c.panel.copy(alpha = 0f)
+            Box(
+                Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd).width(56.dp).fillMaxHeight()
+                    .background(Brush.horizontalGradient(if (left) listOf(c.panel, c.panel, clear) else listOf(clear, c.panel, c.panel))),
+                contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd,
+            ) {
+                val shape = androidx.compose.foundation.shape.CircleShape
+                Box(
+                    Modifier.padding(horizontal = 4.dp).size(26.dp).shadow(3.dp, shape).clip(shape)
+                        .background(if (c.popup != androidx.compose.ui.graphics.Color.Unspecified) c.popup else c.panelAlt)
+                        .border(c.borderWidth, c.border, shape)
+                        .clickable { scope.launch { state.animateScrollBy(if (left) -page else page) } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (left) Icons.left else Icons.right, null, tint = c.text, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        if (state.value > 0) Edge(true)
+        if (state.value < state.maxValue) Edge(false)
+        // where the visible part is in the whole row
+        val total = viewport + state.maxValue
+        if (viewport > 0 && total > 0) {
+            val thumb = viewport.toFloat() * viewport / total
+            val x = (viewport - thumb) * state.value / state.maxValue
+            // under the buttons, in the bar's bottom padding: a faint track and the visible part on it
+            val below = with(density) { 3.dp.roundToPx() }
+            Box(
+                Modifier.align(Alignment.BottomStart).offset { IntOffset(0, below) }.fillMaxWidth().height(3.dp)
+                    .clip(RoundedCornerShape(2.dp)).background(c.text.copy(alpha = 0.05f)),
+            )
+            Box(
+                Modifier.align(Alignment.BottomStart).offset { IntOffset(x.toInt(), below) }
+                    .width(with(density) { thumb.toDp() }).height(3.dp).clip(RoundedCornerShape(2.dp))
+                    .background(c.muted.copy(alpha = 0.5f)),
+            )
+        }
+    }
+}
 
 /**
  * The open part of a menu: right under its title ([side] = false) or to the right of a menu row ([side] = true),

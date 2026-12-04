@@ -1030,6 +1030,10 @@ private fun InterfacePage(app: AppState) {
     Fold(MenuTitles.toolbar()) {
         SwitchRow(MenuTitles.buttonLabels(), s.toolbar.labels) { v -> app.update { it.copy(toolbar = it.toolbar.copy(labels = v)) } }
         SwitchRow(MenuTitles.bigButtons(), s.toolbar.big) { v -> app.update { it.copy(toolbar = it.toolbar.copy(big = v)) } }
+        Text(MenuTitles.groupNames(), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+        FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((v, t) in listOf("bottom" to MenuTitles.namesBelow(), "top" to MenuTitles.namesAbove(), "none" to MenuTitles.namesNone())) Chip(t, s.toolbar.labelPlace == v) { app.update { it.copy(toolbar = it.toolbar.copy(labelPlace = v)) } }
+        }
         Text(S.toolbarHint(), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
         // a fixed list: ticking a group on or off doesn't move it
         val order = s.toolbar.fullOrder()
@@ -1313,6 +1317,8 @@ internal object SettingsHelp {
             h("Interface", MenuTitles.detailsPanel, "The panel with details of the selection, checks and comparison.", "Панель со свойствами выбранного, проверками и сравнением."),
             h("Interface", MenuTitles.buttonLabels, "Names of the toolbar buttons under their icons.", "Названия кнопок панели инструментов под значками."),
             h("Interface", MenuTitles.bigButtons, "Larger toolbar buttons, easier to tap with a finger or a pen.", "Кнопки панели крупнее — удобнее нажимать пальцем или пером."),
+            h("Interface", MenuTitles.groupNames, "Where the name of each group of toolbar buttons stands: on a line under the buttons, over them, or not shown.",
+                "Где стоит название каждой группы кнопок панели: на линии под кнопками, над ними или не показывать."),
 
             h("Themes", dimT, "Off: the program behind the settings stays as bright as usual, so colours of a theme can be judged while editing it.",
                 "Выключено: программа за окном настроек не затемняется, и цвета темы видны без искажений во время правки."),

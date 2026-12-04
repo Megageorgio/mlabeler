@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
@@ -286,7 +287,12 @@ private fun TopBar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetail
     val item = ed.item
     // left: files and the title; middle: tools, scrolling when they do not fit; right: always visible
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (Platform.isMobile) 44.dp else 46.dp).background(c.panel).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (Platform.isMobile) 44.dp else 46.dp).background(c.panel)
+            // a thin line under the bar
+            .drawBehind {
+                drawRect(c.border.copy(alpha = 0.8f), topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 1f), size = androidx.compose.ui.geometry.Size(size.width, 1f))
+            }
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // folds the left side away; only there when some panel lives on the left
@@ -310,7 +316,7 @@ private fun TopBar(app: AppState, ed: EditorState, wc: WidthClass, overlayDetail
         Spacer(Modifier.width(6.dp))
         val toolsScroll = rememberScrollState()
         androidx.compose.runtime.SideEffect { EditorProbe.toolbar = toolsScroll }
-        ScrollRow(Modifier.weight(1f).padding(vertical = 1.dp), toolsScroll, horizontalArrangement = Arrangement.End) {
+        ScrollRow(Modifier.weight(1f).padding(vertical = 4.dp), toolsScroll, horizontalArrangement = Arrangement.End) {
             ToolbarGroupsRow(app, ed)
         }
         Sep()

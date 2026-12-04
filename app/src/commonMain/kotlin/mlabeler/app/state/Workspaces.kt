@@ -41,7 +41,7 @@ object Environments {
             Environment(
                 "labeling", LayoutSettings(showInspector = true),
                 ToolbarSettings(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.MODES,
-                    ToolbarGroups.AUTO, ToolbarGroups.QUICK, ToolbarGroups.MARKS, ToolbarGroups.ZOOM), labels = true, big = false),
+                    ToolbarGroups.AUTO, ToolbarGroups.MARKS, ToolbarGroups.ZOOM), labels = true, big = false),
             )
         },
         BuiltIn(
@@ -51,7 +51,7 @@ object Environments {
             Environment(
                 "singing", LayoutSettings(showInspector = true, showPitch = true, pitchOverSpectrogram = false, showPower = true, waveShare = 0.3f),
                 ToolbarSettings(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.MODES,
-                    ToolbarGroups.AUTO, ToolbarGroups.QUICK, ToolbarGroups.MARKS, ToolbarGroups.ZOOM), labels = true, big = false),
+                    ToolbarGroups.AUTO, ToolbarGroups.MARKS, ToolbarGroups.ZOOM), labels = true, big = false),
             )
         },
         BuiltIn(
@@ -60,7 +60,7 @@ object Environments {
         ) {
             Environment(
                 "oto", LayoutSettings(showInspector = true, entriesSeparate = true, entriesSide = "left", showPitch = false, waveShare = 0.45f),
-                ToolbarSettings(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.MODES, ToolbarGroups.AUTO, ToolbarGroups.QUICK,
+                ToolbarSettings(listOf(ToolbarGroups.FILES, ToolbarGroups.HISTORY, ToolbarGroups.PLAY, ToolbarGroups.MODES, ToolbarGroups.AUTO,
                     ToolbarGroups.ZOOM), labels = true, big = false),
             )
         },
@@ -89,8 +89,8 @@ object Environments {
                     overlayDim = 0.34f, overlayWaveFill = true, overlayWaveFillAlpha = 1f,
                 ),
                 ToolbarSettings(
-                    listOf(ToolbarGroups.HISTORY, ToolbarGroups.AUTO, ToolbarGroups.QUICK, ToolbarGroups.MARKS, ToolbarGroups.VIEW, ToolbarGroups.EXTRAS, ToolbarGroups.FILES),
-                    order = listOf(ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.HISTORY, ToolbarGroups.MODES, ToolbarGroups.AUTO, ToolbarGroups.QUICK,
+                    listOf(ToolbarGroups.HISTORY, ToolbarGroups.AUTO, ToolbarGroups.MARKS, ToolbarGroups.VIEW, ToolbarGroups.EXTRAS, ToolbarGroups.FILES),
+                    order = listOf(ToolbarGroups.PLAY, ToolbarGroups.EDIT, ToolbarGroups.HISTORY, ToolbarGroups.MODES, ToolbarGroups.AUTO,
                         ToolbarGroups.MARKS, ToolbarGroups.VIEW, ToolbarGroups.EXTRAS, ToolbarGroups.FILES, ToolbarGroups.ZOOM),
                     scaleButton = false,
                 ),
@@ -129,7 +129,9 @@ object Environments {
         statusBar = e.env.statusBar,
         // phones keep their own interface size button (on unless turned off there): an environment made on a
         // computer doesn't take it away
-        toolbar = if (Platform.isMobile) e.env.toolbar.copy(scaleButton = s.toolbar.scaleButton) else e.env.toolbar,
+        toolbar = (if (Platform.isMobile) e.env.toolbar.copy(scaleButton = s.toolbar.scaleButton) else e.env.toolbar).merged()
+            // where the group names stand is the user's own choice; an environment does not change it
+            .copy(labelPlace = s.toolbar.labelPlace),
         edit = s.edit.copy(tools = e.env.tools),
         layout = layoutOf(s, e).copy(
             filesWidth = s.layout.filesWidth, inspectorWidth = s.layout.inspectorWidth,
@@ -140,7 +142,7 @@ object Environments {
     /** True when the interface still looks exactly like [e] (panel sizes aside). */
     fun matches(s: AppSettings, e: EnvironmentEntry): Boolean {
         val norm = { l: LayoutSettings -> l.copy(filesWidth = 0f, inspectorWidth = 0f, tierHeight = 0f, waveShare = 0f, leftCollapsed = false, rightCollapsed = false) }
-        val tb = { t: ToolbarSettings -> t.copy(order = emptyList(), scaleButton = if (Platform.isMobile) null else t.scaleButton) }
+        val tb = { t: ToolbarSettings -> t.merged().copy(order = emptyList(), labelPlace = "", scaleButton = if (Platform.isMobile) null else t.scaleButton) }
         return norm(s.layout) == norm(layoutOf(s, e)) && tb(s.toolbar) == tb(e.env.toolbar) && s.statusBar == e.env.statusBar && s.edit.tools == e.env.tools &&
             (Platform.isMobile || s.menuBar == e.env.menuBar)
     }

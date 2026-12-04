@@ -319,9 +319,22 @@ data class ToolbarSettings(
     val order: List<String> = emptyList(),
     /** A button with the interface scale in percent (null = on phones and tablets only). */
     val scaleButton: Boolean? = null,
+    /** Where the name of a group stands: "bottom" (under its buttons), "top" (over them) or "none". */
+    val labelPlace: String = "bottom",
 ) {
+    /**
+     * Old lists name the quick labelling group ([ToolbarGroups.QUICK]), which became a part of the autolabel group:
+     * it is shown wherever the autolabel group is.
+     */
+    fun merged(): ToolbarSettings {
+        if (ToolbarGroups.QUICK !in groups && ToolbarGroups.QUICK !in order) return this
+        fun List<String>.m() = map { if (it == ToolbarGroups.QUICK) ToolbarGroups.AUTO else it }.distinct()
+        return copy(groups = groups.m(), order = order.m())
+    }
+
     fun fullOrder(): List<String> {
-        val known = (order + groups).distinct().filter { it in ToolbarGroups.all }.toMutableList()
+        val m = merged()
+        val known = (m.order + m.groups).distinct().filter { it in ToolbarGroups.all }.toMutableList()
         // a group this list hasn't met yet goes after the one before it in [ToolbarGroups.all]
         for ((i, g) in ToolbarGroups.all.withIndex()) if (g !in known) {
             val after = ToolbarGroups.all.subList(0, i).lastOrNull { it in known }
@@ -373,10 +386,11 @@ object ToolbarGroups {
     const val QUICK = "quick"
     const val MARKS = "marks"
     const val EXTRAS = "extras"
-    val all = listOf(FILES, HISTORY, PLAY, EDIT, MODES, AUTO, QUICK, MARKS, VIEW, ZOOM, EXTRAS)
-    val simple = listOf(FILES, HISTORY, PLAY, EDIT, MODES, AUTO, QUICK)
+    /** QUICK is not a group any more (it is a part of AUTO); the id stays only to read old settings. */
+    val all = listOf(FILES, HISTORY, PLAY, EDIT, MODES, AUTO, MARKS, VIEW, ZOOM, EXTRAS)
+    val simple = listOf(FILES, HISTORY, PLAY, EDIT, MODES, AUTO)
     /** A group new to saved settings is shown if this one is. */
-    val shownWith = mapOf(QUICK to AUTO)
+    val shownWith = emptyMap<String, String>()
 }
 
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
@@ -459,7 +473,7 @@ data class AppSettings(
 
         fun load(): AppSettings = try {
             if (PlatformFs.exists(path)) Workspace.json.decodeFromString(serializer(), PlatformFs.read(path).decodeToString())
-                .let { it.copy(toolbar = it.toolbar.withNewGroups()) }
+                .let { it.copy(toolbar = it.toolbar.merged().withNewGroups()) }
                 // phones: the size button turned off only by the "studio" environment comes back (on by default there)
                 .let { if (Platform.isMobile && it.environment == "studio" && it.toolbar.scaleButton == false) it.copy(toolbar = it.toolbar.copy(scaleButton = null)) else it }
             else AppSettings()
