@@ -93,7 +93,7 @@ object ToolLabels {
         ToolbarGroups.AUTO -> L("Auto", "Авто")
         ToolbarGroups.MARKS -> L("Marks", "Отметки")
         ToolbarGroups.EXTRAS -> L("Extras", "Ещё")
-        "scale" -> L("Interface", "Интерфейс")
+        "scale" -> L("Screen", "Экран")
         else -> group(id)
     }
 
