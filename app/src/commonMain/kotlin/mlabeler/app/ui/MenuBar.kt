@@ -109,6 +109,10 @@ object MenuTitles {
     val toolbar = L("Toolbar", "Панель инструментов")
     val buttonLabels = L("Names under buttons", "Подписи под кнопками")
     val bigButtons = L("Big buttons", "Крупные кнопки")
+    val groupNames = L("Names of button groups", "Названия групп кнопок")
+    val namesBelow = L("Below the buttons", "Под кнопками")
+    val namesAbove = L("Above the buttons", "Над кнопками")
+    val namesNone = L("Not shown at all", "Не показывать")
     val audio = L("Audio", "Звук")
     val interfaceSet = L("Interface", "Интерфейс")
     val filesRight = L("Files panel on the right", "Панель файлов справа")
@@ -221,6 +225,10 @@ fun menus(app: AppState, ed: EditorState): List<Pair<String, List<MenuEntry>>> {
         add(MSep)
         add(toggle(MenuTitles.buttonLabels(), s.toolbar.labels) { it.copy(toolbar = it.toolbar.copy(labels = !it.toolbar.labels)) })
         add(toggle(MenuTitles.bigButtons(), s.toolbar.big) { it.copy(toolbar = it.toolbar.copy(big = !it.toolbar.big)) })
+        // where the name of each group stands
+        add(MSub(MenuTitles.groupNames(), listOf("bottom" to MenuTitles.namesBelow(), "top" to MenuTitles.namesAbove(), "none" to MenuTitles.namesNone()).map { (v, t) ->
+            toggle(t, s.toolbar.labelPlace == v) { it.copy(toolbar = it.toolbar.copy(labelPlace = v)) }
+        }))
     }
     val view = buildList {
         add(MSub(MenuTitles.panels(), buildList {

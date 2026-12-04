@@ -40,6 +40,10 @@ import mlabeler.app.state.Mode
 import mlabeler.app.state.ToolbarGroups
 import mlabeler.app.theme.T
 
+/** The height of a button or tool that has its name under it: the same for all, so they line up. */
+private val labelledHeight: androidx.compose.ui.unit.Dp
+    get() = if (Platform.isMobile) 52.dp else 42.dp
+
 /** Short names under toolbar buttons. */
 object ToolLabels {
     val prev = L("Back", "Назад")
@@ -77,7 +81,24 @@ object ToolLabels {
     val cut = L("Scissors", "Ножницы")
     val segments = L("Segments", "Нарезка")
 
+    /** A short name of a group, to stand on its line. */
+    fun shortGroup(id: String): L = when (id) {
+        ToolbarGroups.FILES -> L("Files", "Файлы")
+        ToolbarGroups.HISTORY -> L("History", "История")
+        ToolbarGroups.PLAY -> L("Playback", "Звук")
+        ToolbarGroups.EDIT -> L("Edit", "Правка")
+        ToolbarGroups.MODES -> L("Modes", "Режимы")
+        ToolbarGroups.VIEW -> L("View", "Вид")
+        ToolbarGroups.ZOOM -> L("Zoom", "Масштаб")
+        ToolbarGroups.AUTO -> L("Auto", "Авто")
+        ToolbarGroups.MARKS -> L("Marks", "Отметки")
+        ToolbarGroups.EXTRAS -> L("Extras", "Ещё")
+        "scale" -> L("Screen", "Экран")
+        else -> group(id)
+    }
+
     fun group(id: String): L = when (id) {
+        "scale" -> L("Size", "Размер")
         ToolbarGroups.FILES -> L("Files", "Файлы")
         ToolbarGroups.HISTORY -> L("Undo and redo", "Отмена и возврат")
         ToolbarGroups.PLAY -> L("Playback", "Воспроизведение")
@@ -86,7 +107,6 @@ object ToolLabels {
         ToolbarGroups.VIEW -> L("View", "Вид")
         ToolbarGroups.ZOOM -> L("Zoom", "Масштаб")
         ToolbarGroups.AUTO -> L("Automatic", "Автоматика")
-        ToolbarGroups.QUICK -> L("Quick labelling", "Быстрая разметка")
         ToolbarGroups.MARKS -> L("Marks", "Отметки")
         ToolbarGroups.EXTRAS -> L("Plugins and commands", "Плагины и команды")
         else -> L(id, id)
@@ -127,12 +147,12 @@ fun ToolBtn(
             .clickable(enabled = enabled, interactionSource = source, indication = null, onClick = onClick)
         if (big) {
             Column(
-                m.widthIn(min = 52.dp).height(if (Platform.isMobile) 52.dp else 48.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+                m.widthIn(min = 52.dp).height(labelledHeight).padding(horizontal = 6.dp, vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
                 Icon(icon, contentDescription = hint, modifier = Modifier.size(20.dp), tint = fg)
-                Text(label, color = fg, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                Text(label, color = fg, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 2.dp))
             }
         } else {
@@ -144,16 +164,44 @@ fun ToolBtn(
     }
 }
 
-/** A framed group of buttons. */
+/**
+ * A group of buttons: no fill and no frame. Its name stands on a thin line as wide as the group (-- Editing --),
+ * under the buttons, over them or not at all ([place]: "bottom", "top", "none").
+ */
 @Composable
-private fun Group(content: @Composable () -> Unit) {
+private fun Group(id: String, place: String, content: @Composable () -> Unit) {
     val c = T.c
-    val shape = RoundedCornerShape(c.radius + 2.dp)
-    Row(
-        Modifier.clip(shape).background(c.panelAlt.copy(alpha = 0.55f)).border(c.borderWidth, c.border.copy(alpha = 0.6f), shape).padding(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(1.dp),
-    ) { content() }
+    val onTop = place == "top"
+    val named = place == "top" || place == "bottom"
+    val buttons: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp)) { content() }
+    }
+    if (!named) { buttons(); return }
+    androidx.compose.ui.layout.Layout(
+        content = {
+            buttons()
+            Row(
+                Modifier.padding(top = if (onTop) 0.dp else 4.dp, bottom = if (onTop) 4.dp else 0.dp, start = 4.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val line = c.border.copy(alpha = 0.9f)
+                Box(Modifier.weight(1f).height(1.dp).background(line))
+                Text(
+                    ToolLabels.shortGroup(id)(), color = c.muted, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    lineHeight = 11.sp, modifier = Modifier.padding(horizontal = 5.dp),
+                )
+                Box(Modifier.weight(1f).height(1.dp).background(line))
+            }
+        },
+    ) { ms, cons ->
+        // the buttons decide the width; the name takes exactly that (cut with "...")
+        val row = ms[0].measure(cons.copy(minWidth = 0))
+        val name = ms[1].measure(androidx.compose.ui.unit.Constraints.fixedWidth(row.width))
+        layout(row.width, row.height + name.height) {
+            if (onTop) { name.place(0, 0); row.place(0, name.height) }
+            else { row.place(0, 0); name.place(0, row.height) }
+        }
+    }
 }
 
 /** The groups chosen in the settings, in their order. */
@@ -163,31 +211,32 @@ fun ToolbarGroupsRow(app: AppState, ed: EditorState) {
     val tb = s.toolbar
     val lab = tb.labels
     val big = tb.big
+    val place = tb.labelPlace
     @Composable
     fun B(icon: ImageVector, label: L, cmd: Command?, hint: String = cmd?.title?.invoke() ?: label(), enabled: Boolean = cmd?.enabled?.invoke(ed) ?: true, active: Boolean = false, onClick: () -> Unit = { ed.finishEditing(); cmd?.run(ed, app) }) {
         if (cmd?.available == false) return
         ToolBtn(icon, label(), hint, cmd?.keyLabel ?: "", enabled, active, lab, big, onClick)
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (tb.scaleButton ?: Platform.isMobile) Group { ScaleTool(app, s.scale, lab, big) }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (tb.scaleButton ?: Platform.isMobile) Group("scale", place) { ScaleTool(app, s.scale, lab, big) }
         for (g in tb.groups) when (g) {
-            ToolbarGroups.FILES -> Group {
+            ToolbarGroups.FILES -> Group(g, place) {
                 B(Icons.prevFile, ToolLabels.prev, Commands.prevFile)
                 B(Icons.nextFile, ToolLabels.next, Commands.nextFile)
                 B(Icons.save, ToolLabels.save, Commands.save, enabled = ed.dirty || ed.item?.labelPath == null)
             }
-            ToolbarGroups.HISTORY -> Group {
+            ToolbarGroups.HISTORY -> Group(g, place) {
                 B(Icons.undo, ToolLabels.undo, Commands.undo)
                 B(Icons.redo, ToolLabels.redo, Commands.redo)
             }
-            ToolbarGroups.PLAY -> Group {
+            ToolbarGroups.PLAY -> Group(g, place) {
                 B(if (ed.playing) Icons.stop else Icons.play, if (ed.playing) ToolLabels.stop else ToolLabels.play, Commands.togglePlay,
                     hint = if (ed.playing) S.stop() else S.play())
                 B(Icons.loop, ToolLabels.loop, Commands.loop, active = s.edit.loop)
                 SpeedTool(ed, s.edit.speed, lab, big)
             }
-            ToolbarGroups.EDIT -> Group {
+            ToolbarGroups.EDIT -> Group(g, place) {
                 if (ed.mode == Mode.Oto) {
                     B(Icons.plus, ToolLabels.add, Commands.otoAdd)
                     B(Icons.merge, ToolLabels.duplicate, Commands.otoDuplicate, enabled = ed.oto.current() != null)
@@ -199,7 +248,7 @@ fun ToolbarGroupsRow(app: AppState, ed: EditorState) {
                     B(Icons.trash, ToolLabels.delete, Commands.delete)
                 }
             }
-            ToolbarGroups.MODES -> Group {
+            ToolbarGroups.MODES -> Group(g, place) {
                 if (ed.mode == Mode.Oto) {
                     B(Icons.link, ToolLabels.lock, Commands.otoLock, active = s.edit.otoLockedDrag)
                 } else {
@@ -210,33 +259,45 @@ fun ToolbarGroupsRow(app: AppState, ed: EditorState) {
                     B(Icons.segments, ToolLabels.segments, Commands.segments, active = app.showSegments)
                 }
             }
-            ToolbarGroups.AUTO -> if (ed.mode == Mode.Oto || mlabeler.app.AppInfo.TOOLKIT_ENABLED) Group {
+            ToolbarGroups.AUTO -> Group(g, place) {
+                // the autolabel button and quick labelling (with its language) are one group
                 if (ed.mode == Mode.Oto) B(Icons.magic, ToolLabels.autoOto, Commands.autoOto)
-                else B(Icons.magic, ToolLabels.autolabel, Commands.autolabel)
+                else {
+                    if (mlabeler.app.AppInfo.TOOLKIT_ENABLED) B(Icons.magic, ToolLabels.autolabel, Commands.autolabel)
+                    B(Icons.bolt, ToolLabels.quick, Commands.quickLabel, hint = Commands.quickLabel.title() + " — " + quickHint())
+                    QuickLanguageTool(app, lab, big)
+                }
             }
-            ToolbarGroups.QUICK -> if (ed.mode != Mode.Oto) Group {
-                B(Icons.bolt, ToolLabels.quick, Commands.quickLabel, hint = Commands.quickLabel.title() + " — " + quickHint())
-                QuickLanguageTool(app, lab, big)
-            }
-            ToolbarGroups.MARKS -> Group {
+            ToolbarGroups.MARKS -> Group(g, place) {
                 val marks = if (ed.mode == Mode.Oto) ed.oto.current()?.let { ed.oto.marks(it) } else ed.item?.let { ed.marks(it) }
                 B(Icons.check, ToolLabels.done, Commands.done, active = marks?.done == true)
                 B(if (marks?.star == true) Icons.starOn else Icons.starOff, ToolLabels.star, Commands.star, active = marks?.star == true)
             }
-            ToolbarGroups.VIEW -> Group {
+            ToolbarGroups.VIEW -> Group(g, place) {
                 B(Icons.layers, ToolLabels.overlay, Commands.overlay, active = s.layout.overlay)
                 B(Icons.tag, ToolLabels.pitch, Commands.pitchLane, active = s.layout.showPitch)
             }
-            ToolbarGroups.ZOOM -> Group {
+            ToolbarGroups.ZOOM -> Group(g, place) {
                 B(Icons.zoomOut, ToolLabels.zoomOut, Commands.zoomOut)
                 B(Icons.zoomIn, ToolLabels.zoomIn, Commands.zoomIn)
                 B(Icons.fit, ToolLabels.fit, Commands.zoomFit)
             }
-            ToolbarGroups.EXTRAS -> Group {
+            ToolbarGroups.EXTRAS -> Group(g, place) {
                 B(Icons.plugin, ToolLabels.plugins, Commands.plugins)
                 B(Icons.command, ToolLabels.commands, Commands.palette)
             }
         }
+    }
+}
+
+/** The two lines of a text tool: its value where a button has its icon, its name under it (same places as in [ToolBtn]). */
+@Composable
+private fun ToolValue(value: String, valueColor: Color, name: String, nameColor: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(Modifier.height(20.dp), contentAlignment = Alignment.Center) {
+            Text(value, color = valueColor, fontSize = 14.sp, lineHeight = 16.sp, maxLines = 1)
+        }
+        Text(name, color = nameColor, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -253,15 +314,12 @@ fun ScaleTool(app: AppState, scale: Float, labels: Boolean, big: Boolean) {
         Box {
             Box(
                 Modifier.clip(RoundedCornerShape(c.radius)).clickable { open = true }
-                    .then(if (big && labels) Modifier.height(if (Platform.isMobile) 52.dp else 48.dp).widthIn(min = 52.dp) else Modifier.height(if (big) 40.dp else targetSize))
+                    .then(if (big && labels) Modifier.height(labelledHeight).widthIn(min = 52.dp) else Modifier.height(if (big) 40.dp else targetSize))
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (big && labels) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(text, color = c.text, fontSize = 14.sp)
-                        Text(scaleLabel(), color = c.text, fontSize = 11.sp, maxLines = 1)
-                    }
+                    ToolValue(text, c.text, scaleLabel(), c.text)
                 } else Text(text, color = c.muted, fontSize = 12.sp)
             }
             MenuPopup(open, onDismiss = { open = false }, focusable = true) {
@@ -291,15 +349,12 @@ private fun QuickLanguageTool(app: AppState, labels: Boolean, big: Boolean) {
         Box {
             Box(
                 Modifier.clip(RoundedCornerShape(c.radius)).clickable { open = true }
-                    .then(if (big && labels) Modifier.height(if (Platform.isMobile) 52.dp else 48.dp).widthIn(min = 44.dp) else Modifier.height(if (big) 40.dp else targetSize))
+                    .then(if (big && labels) Modifier.height(labelledHeight).widthIn(min = 44.dp) else Modifier.height(if (big) 40.dp else targetSize))
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (big && labels) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(lang.uppercase(), color = c.text, fontSize = 14.sp)
-                        Text("▾", color = c.muted, fontSize = 11.sp, maxLines = 1)
-                    }
+                    ToolValue(lang.uppercase(), c.text, "▾", c.muted)
                 } else Text(lang.uppercase() + " ▾", color = c.muted, fontSize = 12.sp)
             }
             MenuPopup(open, onDismiss = { open = false }, focusable = true) {
@@ -327,15 +382,12 @@ private fun SpeedTool(ed: EditorState, speed: Float, labels: Boolean, big: Boole
     Tip(Commands.speed.title() + "  ·  " + Commands.speed.keyLabel) {
         Box(
             Modifier.clip(RoundedCornerShape(c.radius)).clickable { ed.cycleSpeed() }
-                .then(if (big && labels) Modifier.height(if (Platform.isMobile) 52.dp else 48.dp).widthIn(min = 52.dp) else Modifier.height(if (big) 40.dp else targetSize))
+                .then(if (big && labels) Modifier.height(labelledHeight).widthIn(min = 52.dp) else Modifier.height(if (big) 40.dp else targetSize))
                 .padding(horizontal = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (big && labels) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text, color = if (speed < 1f) c.accent else c.text, fontSize = 15.sp)
-                    Text(ToolLabels.speed(), color = c.text, fontSize = 11.sp, maxLines = 1)
-                }
+                ToolValue(text, if (speed < 1f) c.accent else c.text, ToolLabels.speed(), c.text)
             } else {
                 Text(text, color = if (speed < 1f) c.accent else c.muted, fontSize = 12.sp)
             }
