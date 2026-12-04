@@ -15,6 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.dp
@@ -154,7 +157,10 @@ private fun StatusText(text: String, modifier: Modifier = Modifier, color: Color
 private fun CursorTime(ed: EditorState) {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val style = androidx.compose.ui.text.TextStyle(color = T.c.muted, fontSize = 12.sp)
-    androidx.compose.foundation.layout.Box(Modifier.width(80.dp).height(16.dp).drawBehind {
+    androidx.compose.foundation.layout.Box(Modifier.width(80.dp).height(16.dp).semantics {
+        // drawn text is invisible to accessibility and browser tests: expose it, read only when the tree is built
+        text = AnnotatedString((ed.playhead ?: ed.cursor)?.let { formatTime(it) } ?: "")
+    }.drawBehind {
         val text = (ed.playhead ?: ed.cursor)?.let { formatTime(it) } ?: "–"
         val layout = measurer.measure(text, style, maxLines = 1, softWrap = false)
         drawText(layout, topLeft = androidx.compose.ui.geometry.Offset(0f, (size.height - layout.size.height) / 2f))
