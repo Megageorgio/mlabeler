@@ -140,7 +140,7 @@ data class ViewSettings(
     val palette: String = "",
     val brightness: Float = 0f,
     val contrast: Float = 1f,
-    val maxFreq: Float = 8000f,
+    val maxFreq: Float = 24000f,
     /** Analysis window, ms (longer = finer frequencies, blurrier in time). */
     val windowMs: Float = 25f,
     /** Step between columns, ms; 0 = by file length. */
@@ -202,7 +202,16 @@ data class EditSettings(
     /** Left from the mouse tools (gone: what a click does is set per gesture in [MouseSettings], scissors are
      *  the split command); still part of saved work environments, so it stays readable. */
     val tools: Boolean = true,
+
+    // Playback edges: a separate block, so merges stay easy.
+    /** Short 3 ms fades at the start and the end of a played range and when playback is cut off. Off: the exact edge (a click), to hear where a boundary is. Not the user fades of Cleanup. */
+    val playbackFades: Boolean = true,
 )
+
+/** What the sound output reads each time a range starts or is cut off, so the setting acts at once (AppState keeps it current). */
+object PlaybackFades {
+    @kotlin.concurrent.Volatile var enabled: Boolean = true
+}
 
 /**
  * What mouse gestures do, on label lanes and on the waveform/spectrogram. Values are [MouseActions] ids.

@@ -81,6 +81,20 @@ class AndroidAudioPlayerTest {
         assertEquals(1, device.releases.get())
     }
 
+    @Test fun withFadesOffASelectionIsPlayedAsItIs() {
+        val device = Device(maxWrite = 31)
+        val player = AndroidAudioPlayer({ device }, {}, idleMillis = 120L, fadesOn = { false })
+        val audio = Audio(48000, FloatArray(20) { (it + 1) / 100f })
+        device.playedOverride = 0
+        player.play(audio, 5, 12, false)
+        waitUntil { device.accepted >= device.bufferFrames + 7 }
+        device.playedOverride = 7
+        waitUntil { !player.isPlaying }
+        val expected = (5 until 12).map { (audio.samples[it] * 32767).toInt().toShort() }
+        assertEquals(expected, device.snapshot().take(7), "no ramp at either edge")
+        device.waitForRelease()
+    }
+
     @Test fun partialWritesDoNotTruncateOrDuplicateLongRecordings() {
         val device = Device(bufferFrames = 64, maxWrite = 127)
         val errors = CopyOnWriteArrayList<Exception>()

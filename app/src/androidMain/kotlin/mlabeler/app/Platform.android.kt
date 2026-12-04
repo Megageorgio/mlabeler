@@ -165,7 +165,7 @@ actual class AudioOut actual constructor() {
     private val player = AndroidAudioPlayer(::AndroidPlaybackTrack, onFailure = { error ->
         android.util.Log.w("mLabeler", "Audio playback failed", error)
         PlaybackProblems.report?.invoke(error)
-    })
+    }, fadesOn = { mlabeler.app.state.PlaybackFades.enabled })
     actual fun play(audio: Audio, from: Int, to: Int, loop: Boolean) = player.play(audio, from, to, loop)
     actual fun stop() = player.stop()
     actual val isPlaying: Boolean get() = player.isPlaying

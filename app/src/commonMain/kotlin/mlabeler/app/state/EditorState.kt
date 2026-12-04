@@ -1331,7 +1331,8 @@ class EditorState(
         if (hop < minHop) hop = minOf(minHop, 0.05)
         val builder = Spectrogram.Builder(
             a.samples, a.sampleRate, hopSeconds = hop, windowSeconds = v.windowMs / 1000.0, bands = v.bands,
-            maxFreq = 16000.0, minDb = v.minDb, maxDb = v.maxDb,
+            // always up to 24 kHz (cut to half the sample rate); the Highest frequency setting only crops the picture
+            maxFreq = 24000.0, minDb = v.minDb, maxDb = v.maxDb,
         )
         val spec = builder.result
         // a new picture starts from nothing; without this, reading the same file again keeps the old count and the
