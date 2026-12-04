@@ -7,6 +7,9 @@ import mlabeler.app.theme.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -401,23 +404,33 @@ fun Inspector(ed: EditorState, modifier: Modifier = Modifier) {
             }
             }
             "compare" -> if (doc != null) InspectorSection(ed, id, compareTitle(), trailing = { CompareAddButton(ed) }) { CompareSection(ed) }
-            "problems" -> if (doc != null) InspectorSection(ed, id, S.problems()) {
+            "problems" -> if (doc != null) InspectorSection(ed, id, S.problems(), trailing = {
+                // the checks' own settings one tap away, also when nothing was found
+                IconBtn(Icons.settings, checkSettingsT(), size = 26.dp) { openCheckSettings(ed.app) }
+            }) {
             if (ed.problems.isEmpty()) {
                 Text(S.noProblems(), color = c.muted, fontSize = 13.sp)
             } else {
                 // a problem's menu (right click or long press): skip it, or turn off its kind
                 var menuFor by remember { mutableStateOf<Problem?>(null) }
-                for (p in ed.problems.take(200)) {
+                // the problems of the selected phoneme are lit, and the list scrolls to the first of them
+                val shown = ed.problems.take(200)
+                val lit = problemsAt(shown, ed.selectedInterval())
+                for (p in shown) {
                     val t = doc.tiers.getOrNull(p.ref.tier) as? IntervalTier ?: continue
                     if (p.ref.index >= t.size) continue
+                    val isLit = p in lit
                     // keyed: a row keeps its pointer handler (and the problem it opens a menu for) while the list changes
-                    androidx.compose.runtime.key(p) { Box {
+                    androidx.compose.runtime.key(p) { val reveal = remember { BringIntoViewRequester() }; Box(Modifier.bringIntoViewRequester(reveal)) {
+                    if (isLit && p == lit.first()) LaunchedEffect(ed.selectedInterval()) { reveal.bringIntoView() }
                     MenuPopup(menuFor == p, onDismiss = { menuFor = null }, focusable = true) {
                         ProblemMenu(ed, p) { menuFor = null }
                     }
                     Row(
-                        Modifier.fillMaxWidth().background(if (menuFor == p) c.panelAlt else c.panel)
-                            .withContextMenu(onMenu = { menuFor = p }) { ed.selectInterval(p.ref) }.padding(vertical = 4.dp),
+                        Modifier.fillMaxWidth()
+                            .background(if (menuFor == p) c.panelAlt else if (isLit) c.accent.copy(alpha = 0.20f) else c.panel)
+                            .then(if (isLit) Modifier.drawBehind { drawRect(c.accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) } else Modifier)
+                            .withContextMenu(onMenu = { menuFor = p }) { ed.selectInterval(p.ref) }.padding(start = 6.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.warn, null, Modifier.size(14.dp), tint = if (p.severity == mlabeler.core.check.Severity.Error) c.danger else c.warn)
@@ -520,6 +533,21 @@ private fun LiveBoundTime(ed: EditorState, ref: mlabeler.core.edit.BoundRef, set
     val live = (ed.doc?.tiers?.getOrNull(ref.tier) as? IntervalTier)?.bounds?.getOrNull(ref.bound) ?: settled
     KeyValue(S.time(), formatTime(live))
 }
+
+private val checkSettingsT = L("Check settings", "Настройки проверок")
+
+/** The Settings page with the checks; it is found by this name (the name of the page in the settings dialog, any case). */
+internal const val CHECKS_SETTINGS_PAGE = "Checks"
+
+/** Opens Settings on the page of the checks, from the header of the problems section. */
+internal fun openCheckSettings(app: mlabeler.app.state.AppState) {
+    app.settingsPage = CHECKS_SETTINGS_PAGE
+    app.showSettings = true
+}
+
+/** The problems that belong to the selected phoneme [ref] (none when no phoneme is selected), in the list's order. */
+internal fun problemsAt(problems: List<Problem>, ref: IntervalRef?): List<Problem> =
+    if (ref == null) emptyList() else problems.filter { it.ref == ref }
 
 private val problemsSkippedT = L("Skipped here: {0}", "Пропущено здесь: {0}")
 private val problemsShowT = L("Show again", "Показать снова")
