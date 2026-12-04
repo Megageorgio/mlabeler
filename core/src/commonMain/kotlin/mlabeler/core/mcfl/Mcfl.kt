@@ -150,9 +150,11 @@ class Mcfl(config: String, weights: ByteArray) {
      */
     suspend fun label(audio: Audio, language: String, native: Boolean = true, threads: Int = 1, confidence: Boolean = false,
                       progress: (Double) -> Unit = {}): List<Segment> {
+        if (audio.samples.isEmpty()) return emptyList()
         val lid = languages.indexOf(language)
         if (lid < 0) throw IllegalArgumentException("$name has no language $language: ${languages.joinToString(" ")}")
         val a = (if (audio.sampleRate == sr) audio.samples.copyOf() else Dataset.resample(audio, sr).samples)
+        if (a.isEmpty()) return emptyList()
         var peak = 0f
         for (v in a) peak = max(peak, abs(v))
         for (i in a.indices) a[i] = a[i] / (peak + 1e-8f)
@@ -173,12 +175,14 @@ class Mcfl(config: String, weights: ByteArray) {
         if (lid < 0) throw IllegalArgumentException("$name has no language $language: ${languages.joinToString(" ")}")
         if (phonemes.isEmpty()) return emptyList()
         val a = (if (audio.sampleRate == sr) audio.samples.copyOf() else Dataset.resample(audio, sr).samples)
+        if (a.isEmpty()) return phonemes.map { Segment(0.0, audio.duration, it) }
         var peak = 0f
         for (v in a) peak = max(peak, abs(v))
         for (i in a.indices) a[i] = a[i] / (peak + 1e-8f)
         val (lp, off, t) = frames(a, lid, threads) { progress(it * 0.9) }
         val k = phonemes.size
-        if (k > t) throw IllegalArgumentException("$k phonemes don't fit in ${t * fd()} s")
+        // too short for one frame per phoneme: spread them evenly
+        if (k > t) return phonemes.mapIndexed { i, label -> Segment(i * audio.duration / k, (i + 1) * audio.duration / k, label) }
         val nl = labels.size
         // the language's B-/I- columns, log-softmaxed per frame (as the decoder without text does)
         val keep = phonemes(language) + shared
@@ -414,8 +418,10 @@ class Mcfl(config: String, weights: ByteArray) {
         val half = nFft / 2
         val n = a.size
         fun at(i: Int): Float {
+            if (n == 0) return 0f
             if (n == 1) return a[0]
             var j = i - half
+            // reflection can overshoot both ends when the audio is shorter than half a window
             while (j < 0 || j >= n) { if (j < 0) j = -j; if (j >= n) j = 2 * (n - 1) - j }
             return a[j]
         }

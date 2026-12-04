@@ -217,7 +217,9 @@ fun MiniMap(ed: EditorState) {
 /** Shows [from]..[to] across the timeline (the minimap's edges zoom this way). */
 private fun setSpan(ed: EditorState, from: Double, to: Double) {
     if (to <= from || ed.viewWidthPx <= 1f) return
-    ed.pixelsPerSecond = (ed.viewWidthPx / (to - from)).coerceIn(ed.viewWidthPx / ed.duration, 20000.0)
+    val targetPps = ed.viewWidthPx / (to - from)
+    val minPps = ed.viewWidthPx / ed.duration
+    ed.pixelsPerSecond = targetPps.coerceIn(minPps, 20000.0.coerceAtLeast(minPps))
     ed.viewStart = from
     ed.clampView()
 }
