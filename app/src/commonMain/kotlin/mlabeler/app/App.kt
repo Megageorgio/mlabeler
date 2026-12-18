@@ -62,8 +62,6 @@ fun App(app: AppState = rememberAppState()) {
                     if (kar != null) mlabeler.app.recorder.KaraokeScreen(app, kar)
                     else if (rec != null) mlabeler.app.recorder.RecorderScreen(app, rec)
                     else if (ed == null) StartScreen(app) else EditorScreen(app, ed)
-                    // the start screen shows messages too (an error opening a folder, the report of a crash)
-                    if (ed == null && rec == null && kar == null) mlabeler.app.ui.MessageToast(app, 24.dp)
                     if (app.showCommands && ed != null) CommandPalette(app)
                     if (app.showSettings) SettingsDialog(app)
                     if (!app.settings.setupDone && rec == null && kar == null) mlabeler.app.ui.SetupDialog(app)
@@ -99,6 +97,11 @@ fun App(app: AppState = rememberAppState()) {
                     if (app.showAutoOto && ed != null) mlabeler.app.ui.AutoOtoDialog(app)
                     if (ed?.oto?.autoPreview != null) mlabeler.app.ui.OtoPreviewDialog(ed)
                     if (app.showOtoReadiness && ed != null) mlabeler.app.ui.OtoReadinessDialog(ed) { app.showOtoReadiness = false; ed.requestFocus() }
+                    // over the dialogs: an error of a dialog must not hide behind it (the start screen shows messages
+                    // too; the recorder and karaoke have their own)
+                    if (app.message != null && rec == null && kar == null) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                        mlabeler.app.ui.MessageToast(app, if (ed == null) 24.dp else if (mlabeler.app.ui.widthClass(maxWidth) == mlabeler.app.ui.WidthClass.Compact) 84.dp else 40.dp)
+                    }
                     if (app.errorDetails != null) mlabeler.app.ui.ErrorDetailsDialog(app)
                     app.folderPick?.let { pick ->
                         mlabeler.app.ui.FolderBrowser(

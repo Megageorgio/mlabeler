@@ -299,7 +299,7 @@ object Commands {
         if (r == null || r.second <= r.first) a.message(L("Select a part or a phoneme first", "Сначала выделите фрагмент или фонему")())
         else e.cleanup.cut(r)
     }
-    val soundMode = Command("sound-mode", L("Sound editing (labels locked)", "Правка звука (метки закреплены)"), listOf(ch('E', ctrl = true, shift = true))) { e, _ ->
+    val soundMode = Command("sound-mode", SoundTitles.title, listOf(ch('E', ctrl = true, shift = true))) { e, _ ->
         e.soundMode = !e.soundMode
     }.only(Mode.Labels)
     val lockLayout = Command("lock-layout", L("Lock lane and panel sizes", "Закрепить размеры полос и панелей"), emptyList()) { _, a ->

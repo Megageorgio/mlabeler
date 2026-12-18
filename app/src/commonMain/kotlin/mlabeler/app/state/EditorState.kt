@@ -495,7 +495,17 @@ class EditorState(
         private set
     var playing by mutableStateOf(false)
         private set
-    var editingText by mutableStateOf<IntervalRef?>(null)
+    private var editingRef by mutableStateOf<IntervalRef?>(null)
+    /** The interval whose name is being typed. Locked labels (sound editing) don't open the field: it is said why. */
+    var editingText: IntervalRef?
+        get() = editingRef
+        set(v) {
+            if (v != null && labelsLocked) { app.message(mlabeler.app.ui.SoundTitles.locked()); return }
+            editingRef = v
+        }
+
+    /** Sound editing is on and the labels may not be changed in it ([LayoutSettings.soundEditLabels]). */
+    val labelsLocked: Boolean get() = soundMode && !settings.layout.soundEditLabels
     var problems by mutableStateOf<List<Problem>>(emptyList())
         private set
     var filter by mutableStateOf(FileFilter.All)
@@ -1319,7 +1329,8 @@ class EditorState(
     private fun currentSpecKey(): List<Any> = settings.view.let { listOf(it.windowMs, it.hopMs, it.bands, it.minDb, it.maxDb) }
     fun specNeedsUpdate() = specKey != null && specKey != currentSpecKey()
 
-    private suspend fun computeSpectrogram(a: Audio) {
+    /** [keepOld]: the picture on screen stays until the new one is complete (the same recording after a change of its sound). */
+    private suspend fun computeSpectrogram(a: Audio, keepOld: Boolean = false) {
         val v = settings.view
         specKey = currentSpecKey()
         val mobile = mlabeler.app.Platform.isMobile
@@ -1337,8 +1348,10 @@ class EditorState(
         val spec = builder.result
         // a new picture starts from nothing; without this, reading the same file again keeps the old count and the
         // view is never redrawn past the first (empty) frame
-        spectrogramProgress = 0
-        spectrogram = spec
+        if (!keepOld) {
+            spectrogramProgress = 0
+            spectrogram = spec
+        }
         // every core works on its own piece of each batch; the picture is refreshed a few times a second at most
         val workers = mlabeler.app.Platform.cores.coerceIn(1, 16)
         val chunk = 2048
@@ -1354,7 +1367,7 @@ class EditorState(
                 f = batchEnd
                 ensureActive()
                 builder.setReady(f)
-                if (lastShown.elapsedNow().inWholeMilliseconds > 400 || f >= builder.frames) {
+                if (!keepOld && (lastShown.elapsedNow().inWholeMilliseconds > 400 || f >= builder.frames)) {
                     lastShown = kotlin.time.TimeSource.Monotonic.markNow()
                     spectrogramProgress = f
                 }
@@ -1922,6 +1935,8 @@ class EditorState(
         finishEditing()
         rememberView()
         stop()
+        // what is on screen stays until the changed sound is ready, so nothing flickers
+        if (audio != null && loadError == null && it.audioPath == lastLoadedPath) { load(it, keep = true); return }
         val sel = selection
         // the view stays exactly where it was (a cut or a fade must not jump to the whole file)
         val view = viewStart to pixelsPerSecond
@@ -1937,27 +1952,40 @@ class EditorState(
     /** Scale of the previously open file, carried to the next one when [EditSettings.keepZoom] is on. */
     private var carriedZoom: Double? = null
 
-    private fun load(item: Item) {
-        loadJob?.cancel()
-        // the recording's time is read with it in the background; 0 until then (the watch waits for it)
-        audioMtime = 0L
-        if (item.audioPath != lastLoadedPath) cleanup.clearFound()
-        lastLoadedPath = item.audioPath
+    /** Lets go of the sound and everything worked out from it. */
+    private fun dropSound() {
         audio = null
         peaks = null
         pitch = null
         f0Edits = null
-        f0Pencil = false
-        vuvTool = false
         gainEdits = null
-        dynPencil = false
         power = null
         formantsJob?.cancel()
         formants = null
-        references = emptyList()
         spectrogram = null
+    }
+
+    /**
+     * Reads [item] and shows it. [keep]: it is the recording already open, its sound was changed; the old waveform,
+     * spectrogram, curves, view, selection and tools stay until the new ones take their places.
+     */
+    private fun load(item: Item, keep: Boolean = false) {
+        loadJob?.cancel()
+        // (a spectrogram of the sound before would otherwise take the place of the new one)
+        specJob?.cancel()
+        // the recording's time is read with it in the background; 0 until then (the watch waits for it)
+        audioMtime = 0L
+        if (item.audioPath != lastLoadedPath) cleanup.clearFound()
+        lastLoadedPath = item.audioPath
+        if (!keep) {
+            dropSound()
+            f0Pencil = false
+            vuvTool = false
+            dynPencil = false
+            references = emptyList()
+            selection = Selection.None
+        }
         loadError = null
-        selection = Selection.None
         range = null
         editingText = null
         loading = true
@@ -1990,6 +2018,7 @@ class EditorState(
             ensureActive()
             val (a, builtPeaks) = decoded.getOrElse {
                 loading = false
+                if (keep) dropSound()
                 // a recording too long for the memory of this device: said plainly (not "Java heap space")
                 val why = if (it is OutOfMemoryError) tooLongForMemory() else it.message ?: it.toString()
                 loadError = S.cannotOpen.format(item.name, why)
@@ -2010,10 +2039,17 @@ class EditorState(
             }
             audio = a
             peaks = builtPeaks
+            if (keep) {
+                // worked out again for the new sound when they are shown
+                formantsJob?.cancel()
+                formants = null
+            }
             val st = workspace.itemState(item.id)
             val carried = carriedZoom
             carriedZoom = null
-            if (carried != null && settings.edit.keepZoom) {
+            if (keep) {
+                clampView()
+            } else if (carried != null && settings.edit.keepZoom) {
                 // the same scale as the file before; the place in this file where it was left (or its start)
                 pixelsPerSecond = carried
                 viewStart = if (st.pixelsPerSecond > 0) st.viewStart else 0.0
@@ -2026,7 +2062,7 @@ class EditorState(
                 fitStart()
             }
             pendingView?.let { (start, pps) -> pendingView = null; pixelsPerSecond = pps; viewStart = start; clampView() }
-            activeTier = doc?.phonemeTierIndex() ?: 0
+            if (!keep || activeTier !in (doc?.tiers?.indices ?: IntRange.EMPTY)) activeTier = doc?.phonemeTierIndex() ?: 0
             pendingRange?.let { (a0, b0) -> pendingRange = null; range = a0 to b0; reveal(a0, b0) }
             pendingInterval?.let { (tierName, i) ->
                 pendingInterval = null
@@ -2039,12 +2075,14 @@ class EditorState(
             oto.onItemOpened()
             loadReferences()
             // what the eye needs first: the spectrogram, then the loudness and the pitch lanes (UX spec A7)
-            computeSpectrogram(a)
+            computeSpectrogram(a, keepOld = keep && spectrogram != null)
             power = withContext(Dispatchers.Default) { mlabeler.core.dsp.Pitch.power(a.samples, a.sampleRate) }
             loadGainEdits()
+            val hadPitch = pitch != null
             pitch = withContext(Dispatchers.Default) { pitchOf(item, a) }
             loadF0Edits()
-            fitPitchRange()
+            // (the pitch lane doesn't jump after a change of the sound)
+            if (!hadPitch) fitPitchRange()
             schedulePrefetch()
         }
     }
@@ -2204,7 +2242,7 @@ class EditorState(
         }
     }
 
-    /** Sound editing mode: the recording is changed, the labels can't be (they move only with cut sound). */
+    /** Sound editing mode: the recording is changed; the labels only when that is allowed ([labelsLocked]) or with cut sound. */
     private var soundModeOn by mutableStateOf(false)
     var soundMode: Boolean
         get() = soundModeOn
@@ -2275,7 +2313,7 @@ class EditorState(
     private var audioEditCommit = false
 
     fun commit(newDoc: LabelDoc) {
-        if (soundMode && !audioEditCommit) {
+        if (labelsLocked && !audioEditCommit) {
             dragDoc = null
             app.message(mlabeler.app.ui.SoundTitles.locked())
             return
@@ -2295,6 +2333,8 @@ class EditorState(
     /** A change of the audio file: its bytes before and after, whether labels were changed with it, and the label
      *  version right after it (the step is next to undo only while the labels are still at that version). */
     private class AudioStep(val path: String, val before: ByteArray, val after: ByteArray, val labels: Boolean, var version: Long)
+    private val soundSavedT = mlabeler.app.i18n.L("the sound is already in {0} (its changes are written at once)", "звук уже в {0} (его изменения записываются сразу)")
+    private val layoutFixedT = mlabeler.app.i18n.L("йцук → qwer: {0} → {1}", "йцук → qwer: {0} → {1}")
     private val audioUndo = ArrayDeque<AudioStep>()
     private val audioRedo = ArrayDeque<AudioStep>()
 
@@ -2436,7 +2476,11 @@ class EditorState(
             updated.labelPath?.let { p -> labelTimes = labelTimes + (updated.id to (runCatching { workspace.fs.lastModified(p) }.getOrNull() ?: 0L)) }
             labelMtime[updated.id] = updated.labelPath?.let { p -> workspace.fs.lastModified(p) } ?: 0L
             docVersion++
-            if (!quiet) app.message(S.saved.format(Paths.name(updated.labelPath ?: "")))
+            if (!quiet) {
+                // the sound is written at once by every change, not by this command: said, or it looks unsaved
+                val sound = audioUndo.any { s -> s.path == it.audioPath } || audioRedo.any { s -> s.path == it.audioPath }
+                app.message(S.saved.format(Paths.name(updated.labelPath ?: "")) + if (sound) " · " + soundSavedT.format(Paths.name(it.audioPath)) else "")
+            }
             return true
         } catch (e: Exception) {
             app.message(S.cannotSave.format(e.message ?: e.toString()), error = true)
@@ -2649,7 +2693,19 @@ class EditorState(
         val e = editingText ?: return
         editingText = null
         val d = editingDraft
-        if (d != null && d.first == e) setText(e, d.second.trim())
+        if (d != null && d.first == e) setTypedText(e, d.second.trim())
+    }
+
+    /**
+     * A name typed by hand. With [EditSettings.fixKeyLayout] a phoneme typed in the Russian layout (ЫЗ) becomes what
+     * the same keys give in the English one (SP), and it is said; other tiers (words) may well be in Russian.
+     */
+    fun setTypedText(ref: IntervalRef, text: String) {
+        val d = committed ?: return
+        val before = tier(ref.tier)?.texts?.getOrNull(ref.index)
+        val fixed = if (settings.edit.fixKeyLayout && text != before && ref.tier == d.phonemeTierIndex()) KeyLayout.toEnglish(text) else text
+        setText(ref, fixed)
+        if (fixed != text && !labelsLocked) app.message(layoutFixedT.format(text, fixed), accent = true)
     }
 
     // ---------- edits ----------
@@ -3397,7 +3453,7 @@ class EditorState(
                 return
             }
             playing = true
-            playJob = scope.launch { followPlayback(s, sr, slow = false, copy = false, speed = speed) }
+            playJob = scope.launch { followPlayback(s, e, sr, slow = false, copy = false, speed = speed) }
             return
         }
         // stretching (and even just copying) a long part takes a while: done off the UI thread, then played (UX spec A6)
@@ -3413,12 +3469,12 @@ class EditorState(
                 return@launch
             }
             playing = true
-            followPlayback(s, sr, slow, copy = true, speed = speed)
+            followPlayback(s, e, sr, slow, copy = true, speed = speed)
         }
     }
 
     /** Moves the playhead with the sound, once per frame, until it ends. */
-    private suspend fun followPlayback(s: Int, sr: Int, slow: Boolean, copy: Boolean, speed: Double) {
+    private suspend fun followPlayback(s: Int, e: Int, sr: Int, slow: Boolean, copy: Boolean, speed: Double) {
         delay(30)
         // the sound card reports its position in buffer-sized steps: between steps the playhead runs on the clock,
         // so the picture moves evenly (needed when the view rides along with the playhead)
@@ -3437,7 +3493,8 @@ class EditorState(
                     }
                     val now = clock.elapsedNow().inWholeNanoseconds
                     if (raw != lastRaw) { lastRaw = raw; lastAt = now }
-                    val t = (raw + (now - lastAt) / 1e9 * rate).coerceAtMost(raw + 0.25)
+                    // the clock may run past the last report: the line never leaves the part being played
+                    val t = (raw + (now - lastAt) / 1e9 * rate).coerceAtMost(raw + 0.25).coerceIn(s.toDouble() / sr, e.toDouble() / sr)
                     playhead = t
                     followPlayhead(t)
                 }

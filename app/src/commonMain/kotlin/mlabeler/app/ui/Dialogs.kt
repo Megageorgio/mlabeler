@@ -138,6 +138,8 @@ private val animationsHint = mlabeler.app.i18n.L("Windows, messages and buttons 
 private val smoothViewT = mlabeler.app.i18n.L("The view glides to a selection, a found place or a difference instead of jumping", "Вид плавно переходит к выделению, найденному месту или расхождению, а не прыгает")
 private val flashChangesT = mlabeler.app.i18n.L("What autolabel, a plugin, undo or redo changed glows for a moment", "То, что изменили авторазметка, плагин, отмена или повтор, на мгновение подсвечивается")
 private val hoverBoundaryT = mlabeler.app.i18n.L("The boundary under the mouse pointer is highlighted", "Граница под указателем мыши подсвечивается")
+private val doneDotT = mlabeler.app.i18n.L("Finished files have a green dot instead of a tick", "Готовые файлы отмечать зелёной точкой, а не галочкой")
+private val fixLayoutT = mlabeler.app.i18n.L("Keyboard layout fix (experimental)", "Исправление раскладки (эксперимент)")
 private val searchSettingsT = mlabeler.app.i18n.L("Search settings", "Поиск настроек")
 private val scaleButtonT = mlabeler.app.i18n.L("Interface size button (in percent) on the toolbar", "Кнопка размера интерфейса (в процентах) на панели")
 private val detailT = mlabeler.app.i18n.L("Detail", "Чёткость")
@@ -558,6 +560,7 @@ private fun SettingsPage(app: AppState, section: Section, modifier: Modifier, fo
                     SwitchRow(S.linked() + " — " + S.linkedHint(), s.edit.linked) { v -> app.update { it.copy(edit = it.edit.copy(linked = v)) } }
                     SwitchRow(S.loop(), s.edit.loop) { v -> app.update { it.copy(edit = it.edit.copy(loop = v)) } }
                     SwitchRow(snapZeroT(), s.edit.snapToZero) { v -> app.update { it.copy(edit = it.edit.copy(snapToZero = v)) } }
+                    SwitchRow(fixLayoutT(), s.edit.fixKeyLayout) { v -> app.update { it.copy(edit = it.edit.copy(fixKeyLayout = v)) } }
                 }
                 Fold(PlayTitles.playback()) {
                     ValueSlider(PlayTitles.volume(), s.edit.volume, 0f..1f, "%", factor = 100f, default = dE.volume) { v -> app.update { it.copy(edit = it.edit.copy(volume = v)) } }
@@ -1009,6 +1012,7 @@ private fun InterfacePage(app: AppState) {
         SwitchRow(tipsAtStartT(), s.tipsAtStart) { v -> app.update { it.copy(tipsAtStart = v) } }
         SwitchRow(minimapT(), s.layout.minimap) { v -> app.update { it.copy(layout = it.layout.copy(minimap = v)) } }
         SwitchRow(phonemeColorsT(), s.layout.phonemeColors) { v -> app.update { it.copy(layout = it.layout.copy(phonemeColors = v)) } }
+        SwitchRow(doneDotT(), s.layout.doneDot) { v -> app.update { it.copy(layout = it.layout.copy(doneDot = v)) } }
     }
     Fold(animationsT()) {
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1302,6 +1306,8 @@ internal object SettingsHelp {
                 "Тонкая полоса со всей записью: громкость, размеченные места и видимая часть в виде рамки. Заменяет полосу прокрутки: перетащите рамку — вид сдвинется, потяните за её край — изменится масштаб, нажмите в другом месте — вид перейдёт туда; колесо прокручивает, Ctrl+колесо меняет масштаб."),
             h("Interface", phonemeColorsT, "Vowels, consonants and pauses get a light tint of the theme's colours on the phoneme lane.",
                 "Гласные, согласные и паузы на дорожке фонем слегка подкрашиваются цветами темы."),
+            h("Interface", doneDotT, "In the list of files. A tick is easier to tell apart when colours are hard to see.",
+                "В списке файлов. Галочку проще отличить, если цвета различать трудно."),
             h("Interface", animationsT, "Normal: short fades and slides. Reduced: quicker fades only. Off: everything at once.",
                 "Обычные — короткие появления и сдвиги. Уменьшенные — только быстрые появления. Выключены — всё сразу."),
             h("Interface", smoothViewT, "Going to a selection, a search result, a place to review or a difference of a comparison moves the view smoothly (shorter with reduced animations).",
@@ -1375,6 +1381,8 @@ internal object SettingsHelp {
             h("Editing", S.loop, "Playing a part repeats it until stopped.", "Воспроизведение фрагмента повторяется до остановки."),
             h("Editing", snapZeroT, "A boundary placed or dragged by hand moves to the nearest point within 3 ms where the waveform crosses zero, so cut segments don't click.",
                 "Граница, поставленная или сдвинутая вручную, смещается в ближайшую точку (до 3 мс), где волна проходит через ноль, — чтобы нарезанные сегменты не щёлкали."),
+            h("Editing", fixLayoutT, "When a phoneme's name typed by hand has Russian letters, it becomes what the same keys give in the English layout (ЫЗ → SP), and a message says so. Only on the phoneme lane; Ctrl+Z undoes it.",
+                "Если в имени фонемы, набранном вручную, есть русские буквы, оно заменяется на то, что дают те же клавиши в английской раскладке (ЫЗ → SP), и об этом появляется сообщение. Действует только на дорожке фонем; отмена — Ctrl+Z."),
             h("Editing", PlayTitles.volume, "Playback volume of the program (the files don't change).", "Громкость воспроизведения в программе (файлы не меняются)."),
             h("Editing", S.playbackFades, "A played part starts and ends with a 3 ms fade, and playback that is cut off fades out too, so the edges do not click. Turn it off to hear the part exactly as it is: the edge is then a click you can place a mark by. This is not the Smooth start/end of Cleanup, which change the file.",
                 "Воспроизведение части начинается и заканчивается коротким (3 мс) нарастанием и спадом, а оборванное воспроизведение тоже плавно затихает, чтобы на краях не было щелчков. Выключите, чтобы слышать часть как есть: на границе будет щелчок, по которому удобно ставить метки. Это не «Плавное начало/конец» из очистки: те меняют файл."),

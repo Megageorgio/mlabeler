@@ -251,6 +251,8 @@ fun EditorState.autolabel(from: Double, to: Double, model: String, language: Str
             }
             val part = mlabeler.app.toolkit.ToolkitClient.labelOf(result, s0.toDouble() / a.sampleRate, (s1 - s0).toDouble() / a.sampleRate,
                 confidence = settings.toolkit.markUnsure)
+                // a recogniser may give several pauses in a row: one is enough
+                .let { p -> if (recognize) mlabeler.core.edit.Edits.mergeRepeatedPauses(p) else p }
             if (replace) {
                 placeLabels(part, from, to)
             } else {
@@ -348,6 +350,7 @@ fun EditorState.autolabelFiles(
                     serverJob = null
                     mlabeler.app.toolkit.ToolkitClient.diagnosisOf(result)?.takeIf { it.weak }?.let { unsure += f.name + " · " + selfCheckShort(it) }
                     val part = mlabeler.app.toolkit.ToolkitClient.labelOf(result, 0.0, a.duration, confidence = settings.toolkit.markUnsure)
+                        .let { if (recognize) mlabeler.core.edit.Edits.mergeRepeatedPauses(it) else it }
                     fun merged(d: LabelDoc): LabelDoc {
                         var out = d
                         for (pt in part.tiers.filterIsInstance<IntervalTier>()) {

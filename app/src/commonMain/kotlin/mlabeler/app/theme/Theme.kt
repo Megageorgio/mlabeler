@@ -282,7 +282,7 @@ fun AppTheme(tokens0: Tokens, font: FontFamily? = null, crisp: Boolean = false, 
         headlineSmall = base.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold),
     )
     CompositionLocalProvider(LocalTokens provides tokens, LocalUiFont provides font, androidx.compose.material3.LocalContentColor provides tokens.text) {
-        MaterialTheme(colorScheme = scheme(tokens), shapes = shapes, typography = typography, content = content)
+        MaterialTheme(colorScheme = scheme(tokens), shapes = shapes, typography = typography) { ThemedTextMenu(tokens, content) }
     }
 }
 

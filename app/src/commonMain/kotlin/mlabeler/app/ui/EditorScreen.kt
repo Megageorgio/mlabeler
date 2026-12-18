@@ -161,7 +161,6 @@ fun EditorScreen(app: AppState, ed: EditorState) {
             }
         }
         AutolabelBusy(ed)
-        MessageToast(app, if (wc == WidthClass.Compact) 84.dp else 40.dp)
     }
 }
 
@@ -268,7 +267,8 @@ private fun EditorBody(app: AppState, ed: EditorState) {
         }
         if (dropHover) DropHint(dropOpen())
         if (app.settings.layout.showNotepad && !app.settings.layout.notepadDocked) FloatingNotepad(app, ed)
-        if (ed.loading) {
+        // (a change of the sound keeps the old picture until the new one is ready: nothing to wait for on screen)
+        if (ed.loading && ed.audio == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(28.dp), color = c.accent, strokeWidth = 2.dp)
             }
@@ -540,10 +540,10 @@ fun MessageToast(app: AppState, bottom: Dp) {
             Text("✕", color = c.bg, fontSize = 13.sp,
                 modifier = Modifier.padding(start = 4.dp).clip(RoundedCornerShape(c.radius)).clickable { app.dismissMessage() }.padding(horizontal = 10.dp, vertical = 6.dp))
         } else Box(
-            Modifier.clip(RoundedCornerShape(c.radius)).background(if (m.error) c.danger else c.text)
+            Modifier.clip(RoundedCornerShape(c.radius)).background(if (m.error) c.danger else if (m.accent) c.accent else c.text)
                 .clickable { app.dismissMessage() }.padding(horizontal = 14.dp, vertical = 9.dp),
         ) {
-            Text(m.text, color = c.bg, fontSize = 13.sp)
+            Text(m.text, color = if (m.accent && !m.error) c.onAccent else c.bg, fontSize = 13.sp)
         }
     }
 }

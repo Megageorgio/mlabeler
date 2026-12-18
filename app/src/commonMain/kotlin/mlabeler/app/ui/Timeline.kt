@@ -435,6 +435,8 @@ internal class SpecTiles(private val scope: CoroutineScope) {
     /** When a picture was last made again for frames computed since (the spectrogram is still being built). */
     private var grownAt: TimeSource.Monotonic.ValueTimeMark? = null
     private var growWake: Job? = null
+    /** The recording the pictures are of. */
+    private var file: String? = null
 
     private class Plan(val spec: Spectrogram, val start: Double, val end: Double, val pps: Double, val w: Int, val maxFreq: Float, val lut: IntArray)
 
@@ -446,9 +448,11 @@ internal class SpecTiles(private val scope: CoroutineScope) {
     }
 
     /** The picture to draw for this view; asks for a better one in the background when it isn't the right one. */
-    fun pick(spec: Spectrogram, progress: Int, vs: Double, pps: Double, w: Int, maxFreq: Float, lut: IntArray): SpecTile? {
-        // a picture of another spectrogram (another file, new settings) is never shown
-        tiles.removeAll { it.spec !== spec }
+    fun pick(file: String?, spec: Spectrogram, progress: Int, vs: Double, pps: Double, w: Int, maxFreq: Float, lut: IntArray): SpecTile? {
+        // a picture of another file is never shown; one of the same recording before its sound was changed stays
+        // until the new spectrogram has a picture, so an edit of the sound doesn't blink
+        if (file != this.file) { this.file = file; tiles.removeAll { it.spec !== spec } }
+        if (tiles.any { it.spec === spec }) tiles.removeAll { it.spec !== spec }
         if (pps != lastPps) {
             // the first picture of a view is made at its scale right away
             if (lastPps != 0.0) zoomedAt = TimeSource.Monotonic.markNow()
@@ -464,7 +468,7 @@ internal class SpecTiles(private val scope: CoroutineScope) {
         val keep = w / 4 / pps
         fun suits(tPps: Double, tw: Int, tMaxFreq: Float, tLut: IntArray, start: Double, end: Double) =
             tPps == target && tMaxFreq == maxFreq && tLut === lut && (zooming || tw == w) && start <= vs - keep && end >= viewEnd + keep
-        val suiting = tiles.filter { suits(it.pps, it.viewWidth, it.maxFreq, it.lut, it.start, it.end) }
+        val suiting = tiles.filter { it.spec === spec && suits(it.pps, it.viewWidth, it.maxFreq, it.lut, it.start, it.end) }
         var have = suiting.any { it.fresh(progress) }
         val growing = !have && suiting.isNotEmpty()
         if (growing) {
@@ -498,6 +502,7 @@ internal class SpecTiles(private val scope: CoroutineScope) {
                 if (making === p) { making = null; job = null }
                 if (img != null) {
                     val tile = SpecTile(img, start, target, w, spec, ready, maxFreq, lut)
+                    tiles.removeAll { it.spec !== spec }
                     // the new picture replaces older ones it covers; first in the list, it wins ties
                     tiles.removeAll { it.pps == target && it.sameLook(maxFreq, lut) && it.start >= tile.start && it.end <= tile.end }
                     tiles.add(0, tile)
@@ -1178,7 +1183,7 @@ fun Timeline(ed: EditorState, layout: LayoutSettings, view: ViewSettings, onLayo
             @Suppress("UNUSED_VARIABLE") val tilesReady = specTiles.version.intValue
             val w = size.width
             val specImage = if (spec == null || !layout.showSpectrogram || w <= 0) { specTiles.clear(); null }
-            else specTiles.pick(spec, ed.spectrogramProgress, ed.viewStart, ed.pixelsPerSecond, w, view.maxFreq, colorLut)
+            else specTiles.pick(ed.item?.id, spec, ed.spectrogramProgress, ed.viewStart, ed.pixelsPerSecond, w, view.maxFreq, colorLut)
             drawTimeline(ed, g, c, ed.doc, specImage, cache, tierStyle, smallStyle, specAppear.value)
             TimelineStats.frames++
             TimelineStats.drawNanos += started.elapsedNow().inWholeNanoseconds
@@ -1299,7 +1304,7 @@ private fun TimelineTextEditor(ed: EditorState, size: IntSize, density: Float, l
                 // only if it wasn't already committed elsewhere (playing, another file)
                 if (ed.editingText == editing) {
                     ed.editingText = null
-                    ed.setText(editing, text)
+                    ed.setTypedText(editing, text)
                 }
             },
             onCancel = { if (ed.editingText == editing) ed.editingText = null },

@@ -22,7 +22,8 @@ private val crashedT = mlabeler.app.i18n.L(
     "Last time the program closed because of an error. The report is under “Details”; sending it to the author helps to fix it.",
     "В прошлый раз программа закрылась из-за ошибки. Отчёт — в «Подробнее»; если отправить его автору, это поможет её исправить.")
 
-data class Message(val text: String, val error: Boolean, val id: Long, val action: String? = null, val onAction: (() -> Unit)? = null) {
+/** [accent]: drawn in the theme's accent colour (something was done for the user, not an error). */
+data class Message(val text: String, val error: Boolean, val id: Long, val action: String? = null, val onAction: (() -> Unit)? = null, val accent: Boolean = false) {
     /** The first meaningful line, for the short message. */
     val headline: String get() = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.endsWith(":") }
         ?: text.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: text
@@ -406,11 +407,11 @@ class AppState(private val scope: CoroutineScope) {
     var errorDetails by mutableStateOf<String?>(null)
 
     /** A short message; with [action] it has a button (e.g. "Bring back") that runs [onAction] and closes it. */
-    fun message(text: String, error: Boolean = false, action: String? = null, onAction: (() -> Unit)? = null) {
+    fun message(text: String, error: Boolean = false, accent: Boolean = false, action: String? = null, onAction: (() -> Unit)? = null) {
         // messages name the undo key as Ctrl+Z: shown as it really is here (⌘Z on a Mac, or the user's own key)
         val undoKey = mlabeler.app.ui.Commands.undo.keyLabel
         val shown = if (undoKey.isNotEmpty() && undoKey != "Ctrl+Z") text.replace("Ctrl+Z", undoKey) else text
-        val m = Message(shown, error, ++counter, action.takeIf { onAction != null }, onAction)
+        val m = Message(shown, error, ++counter, action.takeIf { onAction != null }, onAction, accent)
         message = m
         messageJob?.cancel()
         // an error with more to read stays until it is closed

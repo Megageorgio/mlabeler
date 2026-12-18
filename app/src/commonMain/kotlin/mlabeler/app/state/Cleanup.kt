@@ -148,7 +148,8 @@ class Cleanup(private val ed: EditorState, private val app: AppState) {
     private fun gainAt(edits: FloatArray, hop: Double, i: Int, rate: Int): Float {
         val pos = i.toDouble() / rate / hop
         val k = pos.toInt()
-        fun at(j: Int) = edits.getOrNull(j)?.takeIf { !it.isNaN() } ?: 0f
+        // (the sound goes on a little past the last frame: it gets the change of that frame)
+        fun at(j: Int) = edits.getOrNull(minOf(j, edits.size - 1))?.takeIf { !it.isNaN() } ?: 0f
         val f = (pos - k).toFloat()
         return at(k) * (1 - f) + at(k + 1) * f
     }
@@ -437,6 +438,9 @@ class Cleanup(private val ed: EditorState, private val app: AppState) {
                 app.message(e.message ?: e.toString(), error = true)
             } finally {
                 busy = false
+                // the button that was clicked is off while the tool works and loses the keyboard with that: without
+                // this, Ctrl+Z right after a cut went nowhere. Dialogs and text fields keep the keyboard.
+                if (!app.showCleanup && !app.showSegments && ed.editingText == null && !mlabeler.app.ui.TextFocus.active) ed.requestFocus()
             }
         }
     }

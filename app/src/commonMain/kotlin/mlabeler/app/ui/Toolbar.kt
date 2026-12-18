@@ -254,9 +254,9 @@ fun ToolbarGroupsRow(app: AppState, ed: EditorState) {
                 } else {
                     B(Icons.ripple, ToolLabels.ripple, Commands.ripple, hint = S.ripple() + " — " + S.rippleHint(), active = s.edit.ripple)
                     B(Icons.link, ToolLabels.linked, Commands.linked, hint = S.linked() + " — " + S.linkedHint(), active = s.edit.linked)
-                    B(Icons.soundEdit, ToolLabels.sound, Commands.soundMode, active = ed.soundMode)
-                    // cutting into segments sits next to sound editing (it works there too)
+                    // cutting into segments sits next to sound editing (it works there too), which comes last
                     B(Icons.segments, ToolLabels.segments, Commands.segments, active = app.showSegments)
+                    B(Icons.soundEdit, ToolLabels.sound, Commands.soundMode, active = ed.soundMode)
                 }
             }
             ToolbarGroups.AUTO -> Group(g, place) {
