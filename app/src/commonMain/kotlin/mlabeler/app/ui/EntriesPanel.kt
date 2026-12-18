@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,14 @@ private val followHint = L("The list scrolls to the phoneme selected on the time
 /** One interval somewhere in the folder. */
 private data class Entry(val item: Int, val file: String, val tier: String, val index: Int, val text: String, val start: Double, val end: Double)
 
+private fun entriesOf(item: Int, file: String, d: mlabeler.core.model.LabelDoc): List<Entry> = d.tiers.filterIsInstance<IntervalTier>().flatMap { t ->
+    (0 until t.size).map { Entry(item, file, t.name, it, t.texts[it], t.startOf(it), t.endOf(it)) }
+}
+
+/** [list] with the entries of file [item] replaced by [now] (null: left as they are). */
+private fun withFile(list: List<Entry>, item: Int, now: List<Entry>?): List<Entry> =
+    if (now == null) list else list.filter { it.item < item } + now + list.filter { it.item > item }
+
 private fun matches(q: String, e: Entry): Boolean {
     if (q.isBlank()) return true
     return q.split(';').map { it.trim() }.filter { it.isNotEmpty() }.all { p ->
@@ -90,17 +99,20 @@ fun EntriesPanel(ed: EditorState, modifier: Modifier = Modifier, onOpened: () ->
         val t = doc?.tiers?.getOrNull(ed.activeTier) as? IntervalTier ?: return@remember emptyList()
         (0 until t.size).map { Entry(ed.index, ed.item?.id ?: "", t.name, it, t.texts[it], t.startOf(it), t.endOf(it)) }
     }
+    // the list of all files is read from the disk once; the open file is kept in it as it is now, or a phoneme deleted
+    // since would still be there to click on
+    val live = if (!all) null else remember(version, doc, ed.index) { doc?.let { entriesOf(ed.index, ed.item?.id ?: "", it) } }
+    val liveNow by rememberUpdatedState(live)
     LaunchedEffect(all, ed.items) {
         if (!all) return@LaunchedEffect
-        everything = withContext(Dispatchers.Default) {
+        val read = withContext(Dispatchers.Default) {
             ed.items.withIndex().flatMap { (k, item) ->
-                val d = runCatching { ed.workspace.readLabels(item, 0.0) }.getOrNull() ?: return@flatMap emptyList()
-                d.tiers.filterIsInstance<IntervalTier>().flatMap { t ->
-                    (0 until t.size).map { Entry(k, item.id, t.name, it, t.texts[it], t.startOf(it), t.endOf(it)) }
-                }
+                runCatching { ed.workspace.readLabels(item, 0.0) }.getOrNull()?.let { entriesOf(k, item.id, it) } ?: emptyList()
             }
         }
+        everything = withFile(read, ed.index, liveNow)
     }
+    LaunchedEffect(live) { everything = everything?.let { withFile(it, ed.index, live) } }
     val source = if (all) everything.orEmpty() else current
     val list = remember(source, query) { source.filter { matches(query, it) } }
     Column(modifier.background(c.panel)) {
@@ -156,7 +168,7 @@ fun EntriesPanel(ed: EditorState, modifier: Modifier = Modifier, onOpened: () ->
                     MenuPopup(menuFor == key, onDismiss = { menuFor = null }, focusable = true) {
                         MenuItems(buildList {
                             add(MItem(goT()) { ed.openInterval(e.item, e.tier, e.index); onOpened() })
-                            add(MItem(S.rename()) { ed.openInterval(e.item, e.tier, e.index); ed.selectedInterval()?.let { r -> if (e.item == ed.index) ed.editingText = r } })
+                            add(MItem(S.rename()) { ed.openInterval(e.item, e.tier, e.index); ed.selectedInterval()?.let { r -> if (e.item == ed.index && r.index == e.index) ed.editingText = r } })
                             if (e.text.isNotEmpty()) {
                                 add(MItem(renameAllT.format(e.text)) { ed.app.batchRenameFrom = e.text; ed.app.showBatchRename = true })
                                 add(MItem(onlyT.format(e.text)) { query = "name:=" + e.text })

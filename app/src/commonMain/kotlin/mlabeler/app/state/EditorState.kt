@@ -2621,6 +2621,8 @@ class EditorState(
     private fun tier(i: Int) = doc?.tiers?.getOrNull(i) as? IntervalTier
 
     fun selectInterval(ref: IntervalRef, reveal: Boolean = true) {
+        // a list may still show an interval that is gone
+        if (tier(ref.tier)?.let { ref.index !in 0 until it.size } == true) return
         selection = Selection.Interval(ref)
         // one selection at a time: a selected phoneme replaces a selected part
         range = null
