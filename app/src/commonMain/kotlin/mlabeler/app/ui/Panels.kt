@@ -191,16 +191,19 @@ private fun FilesList(ed: EditorState, modifier: Modifier, onOpened: () -> Unit)
                     val fg = if (current && c.square) c.onAccent else c.text
                     // a finished file has a tick, not only a green dot (the colours alone are hard to tell apart for
                     // some people), and screen readers say it
-                    if (marks.done) Icon(Icons.check, S.done(), Modifier.size(12.dp), tint = c.ok)
+                    // (Settings → Interface can bring the dot back)
+                    val tick = marks.done && !ed.app.settings.layout.doneDot
+                    if (tick) Icon(Icons.check, S.done(), Modifier.size(12.dp), tint = c.ok)
                     else Box(
                         Modifier.size(8.dp).clip(CircleShape).background(
                             when {
+                                marks.done -> c.ok
                                 item.labelPath != null -> c.muted.copy(alpha = 0.6f)
                                 else -> c.muted.copy(alpha = 0.15f)
                             },
                         ),
                     )
-                    Spacer(Modifier.width(if (marks.done) 6.dp else 10.dp))
+                    Spacer(Modifier.width(if (tick) 6.dp else 10.dp))
                     if (item.id in ed.pickedFiles) { Icon(Icons.check, null, Modifier.size(14.dp), tint = if (current && c.square) c.onAccent else c.accent); Spacer(Modifier.width(6.dp)) }
                     Column(Modifier.weight(1f)) {
                         Text(Paths.name(item.id), color = fg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

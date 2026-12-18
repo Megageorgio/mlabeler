@@ -127,7 +127,9 @@ internal fun grabReach(ed: EditorState, g: Geom, y: Float, touch: Boolean, densi
  */
 internal fun hitBound(ed: EditorState, g: Geom, region: Region?, x: Float, grab: Float): BoundRef? {
     // labels are locked while the sound is edited: a press near a boundary selects sound like anywhere else
-    if (ed.soundMode) return null
+    if (ed.labelsLocked) return null
+    // boundaries hidden over the sound are grabbed on their lanes only
+    if (ed.soundMode && !ed.app.settings.layout.soundShowLabels && region !is Region.Tier) return null
     val doc = ed.doc ?: return null
     val k = when (region) {
         is Region.Tier -> region.index

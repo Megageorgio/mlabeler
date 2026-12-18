@@ -940,7 +940,11 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
             val db = power.values[i].coerceIn(-60f, 0f)
             path.lineTo(x(i * power.hop), bottom - (db + 60f) / 60f * (bottom - top))
         }
-        path.lineTo(x(i1 * power.hop), bottom)
+        // the last frame starts a hop or two before the end of the sound: its level goes on to the end
+        val lastT = i1 * power.hop
+        val endT = if (i1 >= 0 && i1 == power.values.size - 1 && ed.duration - lastT in 0.0..3 * power.hop) ed.duration else lastT
+        if (endT > lastT) path.lineTo(x(endT), bottom - (power.values[i1].coerceIn(-60f, 0f) + 60f) / 60f * (bottom - top))
+        path.lineTo(x(endT), bottom)
         path.close()
         drawPath(path, c.wave.copy(alpha = 0.45f))
         // the drawn loudness over the analysed one
@@ -955,6 +959,7 @@ internal fun DrawScope.drawCurves(ed: EditorState, g: Geom, c: Tokens, tc: Timel
                 val xx = x(i * power.hop)
                 val yy = bottom - (db + 60f) / 60f * (bottom - top)
                 if (pen) drawn.lineTo(xx, yy) else drawn.moveTo(xx, yy)
+                if (i == i1 && endT > lastT) drawn.lineTo(x(endT), yy)
                 pen = true
             }
             drawPath(drawn, c.accent, style = Stroke(2.2f * px))

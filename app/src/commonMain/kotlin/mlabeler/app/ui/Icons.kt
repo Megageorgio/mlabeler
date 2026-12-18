@@ -84,6 +84,19 @@ object Icons {
     val soundEdit = icon("soundEdit", "M3 12h2", "M7 8v8", "M11 5v14", "M15 9v6", "M15 21l2-5 5-5-2-2-5 5z")
     /** Scissors: cutting the recording into segments. */
     val segments = icon("segments", "M6 4.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z", "M6 14.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z", "M8.2 8.3L20 17", "M8.2 15.7L20 7")
+    // the sound tools
+    val mute = icon("mute", "M4 10v4h3l4 3.5v-11L7 10z", "M15 9.5l5 5", "M20 9.5l-5 5")
+    val volume = icon("volume", "M4 10v4h3l4 3.5v-11L7 10z", "M14.5 9.5a3.5 3.5 0 0 1 0 5", "M17 7a7 7 0 0 1 0 10")
+    val insertSilence = icon("insertSilence", "M3 9v6", "M6 6v12", "M18 6v12", "M21 9v6", "M12 9v6", "M9 12h6")
+    val normalize = icon("normalize", "M4 4h16", "M7 8v12", "M12 8v12", "M17 8v12")
+    val fadeIn = icon("fadeIn", "M4 18.5L20 5.5v13z")
+    val fadeOut = icon("fadeOut", "M20 18.5L4 5.5v13z")
+    val trim = icon("trim", "M6 4v16", "M18 4v16", "M9.5 10v4", "M12 7v10", "M14.5 10v4")
+    /** A plaster: repairing a click. */
+    val heal = icon("heal", "M5 14.5l9.5-9.5a3 3 0 0 1 4.5 4.5L9.5 19A3 3 0 0 1 5 14.5z", "M11 11l.01 0", "M13 13l.01 0", "M13 11l.01 0", "M11 13l.01 0")
+    val eraser = icon("eraser", "M4 15l9-9 6 6-7 7H8z", "M9 10l6 6")
+    /** A clock turned back: the recording as it was at first. */
+    val restore = icon("restore", "M4 12a8 8 0 1 0 2.5-5.8", "M4 4v4.5h4.5", "M12 8v4.5l3 2")
     val lock = icon("lock", "M6 11h12v9H6z", "M8.5 11V8a3.5 3.5 0 0 1 7 0v3")
     val unlock = icon("unlock", "M6 11h12v9H6z", "M8.5 11V8a3.5 3.5 0 0 1 6.8-1.2")
     val home = icon("home", "M4 11l8-7 8 7", "M6 9.5V20h12V9.5")

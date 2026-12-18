@@ -65,8 +65,9 @@ fun MiniMap(ed: EditorState) {
     val edgeDp = 6.dp
     fun spanPx(w: Float): Pair<Float, Float> {
         val d = ed.duration
-        val vs = (ed.viewStart / d * w).toFloat().coerceIn(0f, w)
-        val ve = ((ed.viewStart + ed.visibleDuration) / d * w).toFloat().coerceIn(vs + 2f, w)
+        // at the very end of the recording the window still keeps its two pixels inside the strip
+        val vs = (ed.viewStart / d * w).toFloat().coerceIn(0f, max(0f, w - 2f))
+        val ve = ((ed.viewStart + ed.visibleDuration) / d * w).toFloat().coerceIn(minOf(vs + 2f, w), w)
         return vs to ve
     }
     fun partAt(x: Float, w: Float, edge: Float): Int {

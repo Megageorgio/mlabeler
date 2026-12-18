@@ -35,6 +35,10 @@ data class LayoutSettings(
     val soundShowLabels: Boolean = true,
     val soundLabelStyle: String = "dash",
     val soundPhrases: Boolean = false,
+    /** Sound editing mode: labels can be renamed and their boundaries moved too; off = they are locked. */
+    val soundEditLabels: Boolean = false,
+    /** A finished file in the list has a green dot instead of a tick. */
+    val doneDot: Boolean = false,
     /** First three formants as dots over the spectrogram. */
     val showFormants: Boolean = false,
     /** Pitch drawn over the spectrogram instead of its own lane. */
@@ -195,6 +199,8 @@ data class EditSettings(
     val speed: Float = 1f,
     /** Boundaries placed or dragged by hand jump to the nearest zero crossing of the waveform (within 3 ms). */
     val snapToZero: Boolean = false,
+    /** Experimental: a phoneme typed with the Russian layout on is turned into the same keys of the English one. */
+    val fixKeyLayout: Boolean = false,
     /** Opening another file keeps the scale (pixels per second) instead of the one remembered for that file. */
     val keepZoom: Boolean = true,
     /** Save every N seconds when there are changes; 0 = off. */
@@ -271,6 +277,8 @@ data class ToolkitSettings(
     val lastAuthor: String = "",
     /** Other languages that may occur in the text (TIFA models), e.g. en for English words in Chinese lyrics. */
     val extraLanguages: List<String> = emptyList(),
+    /** The autolabel window opens on recognising phonemes (no text needed); false = on placing known text. The last used. */
+    val recognizeMode: Boolean = true,
     /** Model for recognising phonemes without lyrics. */
     val lastSegmentModel: String = "",
     /** Aligning without text: recognise the words with Whisper first (a large download on first use). */

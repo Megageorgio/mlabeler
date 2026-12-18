@@ -169,7 +169,7 @@ fun AutolabelDialog(app: AppState) {
     var recogniseError by remember { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val range = if (whole || selected == null) 0.0 to ed.duration else selected
-    var recognizeMode by remember { mutableStateOf(false) }
+    var recognizeMode by remember { mutableStateOf(settings.recognizeMode) }
     val task = if (recognizeMode) "segment" else "align"
     val (allLangs, error) = rememberToolkitModels(app, task)
     // the kind of model shown ("" = all), within the chosen way of labelling
@@ -228,7 +228,7 @@ fun AutolabelDialog(app: AppState) {
                         extraLanguages = if (otherLangCodes.isEmpty()) it.toolkit.extraLanguages else extra)
                     else it.toolkit.copy(lastModel = model, lastLanguage = lang, whisper = whisper, whisperDirect = if (batch) it.toolkit.whisperDirect else direct,
                         extraLanguages = if (otherLangCodes.isEmpty()) it.toolkit.extraLanguages else extra)
-                    it.copy(toolkit = t)
+                    it.copy(toolkit = t.copy(recognizeMode = recognizeMode))
                 }
                 val language = lang.takeIf { it.isNotEmpty() && it != "*" }
                 if (batch) {
@@ -267,8 +267,8 @@ fun AutolabelDialog(app: AppState) {
             }
             SectionTitle(howT())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Choice(byText(), byText2(), !recognizeMode, Modifier.weight(1f)) { recognizeMode = false }
                 Choice(recognize(), recognize2(), recognizeMode, Modifier.weight(1f)) { recognizeMode = true }
+                Choice(byText(), byText2(), !recognizeMode, Modifier.weight(1f)) { recognizeMode = false }
             }
             Text(if (recognizeMode) recognizeAbout() else byTextAbout(), color = c.muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
             if (kinds.size > 1) androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

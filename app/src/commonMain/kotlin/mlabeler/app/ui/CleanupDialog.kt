@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -125,13 +127,24 @@ private fun sectionHead(app: AppState, id: String, title: String, hint: String, 
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(if (folded) "\u25B8" else "\u25BE", color = c.muted, fontSize = 11.sp, modifier = Modifier.width(14.dp))
-            Text(if (c.square) title.uppercase() else title, color = c.muted, fontSize = 11.sp, letterSpacing = if (c.square) 1.sp else 0.3.sp)
+            Text(if (folded) "\u25B8" else "\u25BE", color = c.muted, fontSize = 13.sp, modifier = Modifier.width(16.dp))
+            ToolTitle(title)
         }
         if (compact && !folded) HelpMark(hint, Modifier.padding(horizontal = 4.dp))
     }
     return folded
 }
+
+/** The title of a group of sound tools: larger and brighter than the small section titles elsewhere. */
+@Composable
+private fun ToolTitle(title: String, modifier: Modifier = Modifier) {
+    val c = T.c
+    Text(if (c.square) title.uppercase() else title, color = c.text, fontSize = 14.sp, letterSpacing = if (c.square) 1.sp else 0.2.sp, modifier = modifier)
+}
+
+/** Room between the last control of a section and the line of the next one. */
+@Composable
+private fun SectionEnd() = Spacer(Modifier.height(12.dp))
 
 /** A short explanation as a "?" next to a heading (narrow panels), or as text under it (the dialog). */
 @Composable
@@ -141,7 +154,8 @@ private fun Hint(text: String, compact: Boolean) {
 
 @Composable
 private fun Heading(title: String, hint: String, compact: Boolean) {
-    SectionTitle(title) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        ToolTitle(title, Modifier.weight(1f, fill = false))
         if (compact) HelpMark(hint, Modifier.padding(horizontal = 4.dp))
     }
 }
@@ -171,13 +185,15 @@ fun CleanupTools(app: AppState, ed: mlabeler.app.state.EditorState, compact: Boo
         Chip(wholeT(), whole || selected == null) { whole = true }
     }
     scope?.let { Text("${formatTime(it.first)} – ${formatTime(it.second)}", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp)) }
+    SectionEnd()
 
     if (!sectionHead(app, "mute", muteT(), muteHint(), compact)) {
         Hint(muteHint(), compact)
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Btn(muteBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.silence(it) } }
-            Btn(cutBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.cut(it) } }
+            Btn(muteBtn(), enabled = selected != null && !cl.busy, icon = Icons.mute) { selected?.let { cl.silence(it) } }
+            Btn(cutBtn(), enabled = selected != null && !cl.busy, icon = Icons.segments) { selected?.let { cl.cut(it) } }
         }
+        SectionEnd()
     }
 
     if (!sectionHead(app, "silence", silenceT(), silenceHint(), compact)) {
@@ -185,25 +201,27 @@ fun CleanupTools(app: AppState, ed: mlabeler.app.state.EditorState, compact: Boo
         ValueSlider(silenceLenT(), cs.silenceMs, 10f..5000f, S.msUnit(), default = dflt.silenceMs) { v -> set { it.copy(silenceMs = ((v / 10).toInt() * 10).toFloat().coerceAtLeast(10f)) } }
         val canInsert = ed.item != null && ed.mode != mlabeler.app.state.Mode.Oto && !cl.busy
         Row(Modifier.padding(top = 6.dp)) {
-            Btn(insertBtn(), enabled = canInsert) { cl.insertSilence(selected?.first ?: ed.cursor ?: ed.viewStart, cs.silenceMs / 1000.0) }
+            Btn(insertBtn(), enabled = canInsert, icon = Icons.insertSilence) { cl.insertSilence(selected?.first ?: ed.cursor ?: ed.viewStart, cs.silenceMs / 1000.0) }
         }
+        SectionEnd()
     }
 
     if (!sectionHead(app, "level", levelT(), levelHint(), compact)) {
         Hint(levelHint(), compact)
         ValueSlider(normDbT(), cs.normalizeDb, -12f..0f, "dB", decimals = 1, default = dflt.normalizeDb) { v -> set { it.copy(normalizeDb = (v * 10).toInt() / 10f) } }
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Btn(normalizeBtn(), enabled = !cl.busy) { cl.normalize(scope) }
+            Btn(normalizeBtn(), enabled = !cl.busy, icon = Icons.normalize) { cl.normalize(scope) }
         }
         ValueSlider(gainT(), cs.gainDb, -24f..24f, "dB", decimals = 1, default = dflt.gainDb) { v -> set { it.copy(gainDb = (v * 10).toInt() / 10f) } }
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Btn(gainBtn(), enabled = !cl.busy && cs.gainDb != 0f) { cl.gain(scope, cs.gainDb) }
-            Btn(fadeInBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.fade(it, true) } }
-            Btn(fadeOutBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.fade(it, false) } }
+            Btn(gainBtn(), enabled = !cl.busy && cs.gainDb != 0f, icon = Icons.volume) { cl.gain(scope, cs.gainDb) }
+            Btn(fadeInBtn(), enabled = selected != null && !cl.busy, icon = Icons.fadeIn) { selected?.let { cl.fade(it, true) } }
+            Btn(fadeOutBtn(), enabled = selected != null && !cl.busy, icon = Icons.fadeOut) { selected?.let { cl.fade(it, false) } }
         }
         ValueSlider(trimDbT(), cs.trimThresholdDb, -70f..-20f, "dB", default = dflt.trimThresholdDb) { v -> set { it.copy(trimThresholdDb = v.toInt().toFloat()) } }
         ValueSlider(trimPadT(), cs.trimPadMs, 0f..1000f, mlabeler.app.i18n.S.msUnit(), default = dflt.trimPadMs) { v -> set { it.copy(trimPadMs = ((v / 10).toInt() * 10).toFloat()) } }
-        Row(Modifier.padding(top = 6.dp)) { Btn(trimBtn(), enabled = !cl.busy) { cl.trimSilence() } }
+        Row(Modifier.padding(top = 6.dp)) { Btn(trimBtn(), enabled = !cl.busy, icon = Icons.trim) { cl.trimSilence() } }
+        SectionEnd()
     }
 
     if (!sectionHead(app, "clicks", clicksT(), clicksHint(), compact)) {
@@ -211,21 +229,23 @@ fun CleanupTools(app: AppState, ed: mlabeler.app.state.EditorState, compact: Boo
         ValueSlider(sensitivityT(), cs.clickSensitivity, 1f..10f, decimals = 1, default = dflt.clickSensitivity) { v -> set { it.copy(clickSensitivity = v) } }
         ValueSlider(maxWidthT(), cs.clickMaxMs, 0.5f..20f, S.msUnit(), decimals = 1, default = dflt.clickMaxMs) { v -> set { it.copy(clickMaxMs = v) } }
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Btn(findT(), enabled = !cl.busy) { cl.findClicks(scope) }
-            Btn(repairFoundT.format(cl.found.size), primary = true, enabled = cl.found.isNotEmpty() && !cl.busy) { cl.repairFound() }
-            if (cl.found.isNotEmpty()) Btn(clearT()) { cl.clearFound() }
+            Btn(findT(), enabled = !cl.busy, icon = Icons.search) { cl.findClicks(scope) }
+            Btn(repairFoundT.format(cl.found.size), primary = true, enabled = cl.found.isNotEmpty() && !cl.busy, icon = Icons.heal) { cl.repairFound() }
+            if (cl.found.isNotEmpty()) Btn(clearT(), icon = Icons.close) { cl.clearFound(); if (compact) ed.requestFocus() }
         }
+        SectionEnd()
     }
 
     if (!sectionHead(app, "repair", repairT(), repairHint(), compact)) {
         Hint(repairHint(), compact)
-        Row(Modifier.padding(top = 6.dp)) { Btn(repairBtn(), enabled = selected != null && !cl.busy) { selected?.let { cl.repairRange(it) } } }
+        Row(Modifier.padding(top = 6.dp)) { Btn(repairBtn(), enabled = selected != null && !cl.busy, icon = Icons.heal) { selected?.let { cl.repairRange(it) } } }
+        SectionEnd()
     }
 
     if (!sectionHead(app, "noise", noiseT(), noiseHint(), compact)) {
         Hint(noiseHint(), compact)
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
-            Btn(profileT(), enabled = selected != null && !cl.busy) { selected?.let { cl.takeNoiseProfile(it) } }
+            Btn(profileT(), enabled = selected != null && !cl.busy, icon = Icons.pipette) { selected?.let { cl.takeNoiseProfile(it) } }
         }
         val pf = cl.profileFrom
         Text(if (pf != null) profileFromT.format(formatTime(pf.first), formatTime(pf.second)) else noProfile(), color = c.muted, fontSize = 12.sp,
@@ -234,15 +254,16 @@ fun CleanupTools(app: AppState, ed: mlabeler.app.state.EditorState, compact: Boo
         ValueSlider(noiseSensT(), cs.noiseSensitivityDb, 0f..24f, "dB", decimals = 1, default = dflt.noiseSensitivityDb) { v -> set { it.copy(noiseSensitivityDb = v) } }
         ValueSlider(smoothingT(), cs.noiseSmoothing.toFloat(), 0f..12f, bandsT(), default = dflt.noiseSmoothing.toFloat()) { v -> set { it.copy(noiseSmoothing = v.toInt()) } }
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Btn(previewT(), enabled = cl.noiseProfile != null && !cl.busy) { cl.previewNoise(scope ?: (ed.viewStart to ed.viewStart + ed.visibleDuration)) }
-            Btn(applyT(), primary = true, enabled = cl.noiseProfile != null && !cl.busy) { cl.reduceNoise(scope) }
+            Btn(previewT(), enabled = cl.noiseProfile != null && !cl.busy, icon = Icons.play) { cl.previewNoise(scope ?: (ed.viewStart to ed.viewStart + ed.visibleDuration)) }
+            Btn(applyT(), primary = true, enabled = cl.noiseProfile != null && !cl.busy, icon = Icons.check) { cl.reduceNoise(scope) }
         }
+        SectionEnd()
     }
 
     Divider()
     FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = gap, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Btn(undoT(), enabled = cl.canUndo && !cl.busy) { cl.undo() }
-        Btn(originalT(), enabled = cl.hasOriginal() && !cl.busy) { cl.restoreOriginal() }
+        Btn(undoT(), enabled = cl.canUndo && !cl.busy, icon = Icons.undo) { cl.undo() }
+        Btn(originalT(), enabled = cl.hasOriginal() && !cl.busy, icon = Icons.restore) { cl.restoreOriginal() }
     }
 }
 
@@ -278,9 +299,10 @@ fun BrushTools(app: AppState, ed: mlabeler.app.state.EditorState) {
         ed.maskVersion // drawn again when the painting changes
         val painted = !ed.spectralMask.isEmpty()
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Btn(brushEraseT(), primary = true, enabled = painted && !ed.cleanup.busy) { ed.cleanup.erasePainted() }
-            if (ed.canUndoBrush) Btn(brushUndoT()) { ed.undoBrushStroke() }
-            if (painted) Btn(brushClearT()) { ed.clearMask() }
+            Btn(brushEraseT(), primary = true, enabled = painted && !ed.cleanup.busy, icon = Icons.eraser) { ed.cleanup.erasePainted() }
+            // (these two go away when there is nothing left for them, and the keyboard would go with them)
+            if (ed.canUndoBrush) Btn(brushUndoT(), icon = Icons.undo) { ed.undoBrushStroke(); ed.requestFocus() }
+            if (painted) Btn(brushClearT(), icon = Icons.close) { ed.clearMask(); ed.requestFocus() }
         }
     }
 }

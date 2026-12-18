@@ -55,6 +55,12 @@ data class IntervalTier(
     override fun renamed(name: String) = copy(name = name)
 
     companion object {
+        /**
+         * A gap this short (s) between the last label and the end of the sound is only rounding (a sample or so): the
+         * last interval is stretched over it instead of an empty one being added.
+         */
+        const val END_GAP = 0.001
+
         fun empty(name: String, duration: Double) = IntervalTier(name, listOf(0.0, duration), listOf(""))
 
         /**
@@ -97,9 +103,12 @@ data class IntervalTier(
             }
             if (bounds.isEmpty()) return empty(name, duration ?: 0.0)
             if (duration != null && duration > bounds.last() + 1e-9) {
-                texts += ""
-                conf += null
-                bounds += duration
+                if (duration - bounds.last() < END_GAP) bounds[bounds.size - 1] = duration
+                else {
+                    texts += ""
+                    conf += null
+                    bounds += duration
+                }
             }
             return IntervalTier(name, bounds, texts, if (confidence != null) conf else null)
         }

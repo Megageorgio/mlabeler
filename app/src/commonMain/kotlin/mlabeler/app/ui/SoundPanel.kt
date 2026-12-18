@@ -22,8 +22,9 @@ import mlabeler.app.theme.T
 
 internal object SoundTitles {
     val title = L("Sound editing", "Правка звука")
-    val about = L("Labels are locked: dragging selects parts of the sound, nothing moves the boundaries. Changes of the recording are undone with Ctrl+Z.",
-        "Метки закреплены: перетаскивание выделяет фрагменты звука, границы не сдвигаются. Изменения записи отменяются через Ctrl+Z.")
+    val about = L("Dragging selects parts of the sound. The labels are locked unless editing them is turned on below. Changes of the recording are undone with Ctrl+Z.",
+        "Перетаскивание выделяет фрагменты звука. Метки закреплены, пока ниже не включено их редактирование. Изменения записи отменяются через Ctrl+Z.")
+    val editLabels = L("Edit the labels too (names and boundaries)", "Редактировать и метки (имена и границы)")
     val showLabels = L("Show the boundaries over the sound", "Показывать границы поверх звука")
     val style = L("Boundaries in this mode", "Границы в этом режиме")
     val dash = L("Dashed", "Пунктир")
@@ -31,7 +32,7 @@ internal object SoundTitles {
     val solid = L("Line", "Линия")
     val phrases = L("Mark the parts between pauses", "Отмечать сегменты между паузами")
     val leave = L("Back to labelling", "Вернуться к разметке")
-    val locked = L("Labels are locked while editing the sound", "Во время правки звука метки закреплены")
+    val locked = L("Labels are locked while editing the sound; the sound panel can unlock them", "Во время правки звука метки закреплены; разрешить их правку можно в панели звука")
 }
 
 /** The panel of sound editing mode: how labels look in it, and every tool that changes the recording. */
@@ -45,6 +46,10 @@ fun SoundPanel(app: AppState, ed: EditorState, modifier: Modifier, titled: Boole
             Text(if (titled) SoundTitles.title() else "", color = c.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Tip(SoundTitles.about()) { Text("?", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
             IconBtn(Icons.close, SoundTitles.leave(), size = 28.dp) { ed.soundMode = false }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(SoundTitles.editLabels(), color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Toggle(l.soundEditLabels, { v -> if (!v) ed.finishEditing(); app.update { it.copy(layout = it.layout.copy(soundEditLabels = v)) } })
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(SoundTitles.showLabels(), color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))

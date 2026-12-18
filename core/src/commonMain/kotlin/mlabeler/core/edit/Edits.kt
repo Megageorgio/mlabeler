@@ -233,11 +233,45 @@ object Edits {
         return fitToDuration(d, to - from)
     }
 
-    /** Makes interval tiers end exactly at [duration]: the last interval is stretched or a pause added. */
+    /** Names of pauses that mean the same when they follow each other (see [mergeRepeatedPauses]). */
+    private val PAUSES = setOf("", "sp", "ap", "pau", "sil", "br")
+
+    /**
+     * Several identical pauses in a row (a phoneme recogniser may give SP SP SP) become one, with the confidence of
+     * the longest of them. Different pauses (SP and then AP) and repeated phonemes stay as they are.
+     */
+    fun mergeRepeatedPauses(t: IntervalTier): IntervalTier {
+        fun same(i: Int, j: Int) = t.texts[i].trim().lowercase().let { it in PAUSES && it == t.texts[j].trim().lowercase() }
+        if ((1 until t.size).none { same(it - 1, it) }) return t
+        val bounds = mutableListOf(t.bounds.first())
+        val texts = mutableListOf<String>()
+        val conf = mutableListOf<Float?>()
+        var i = 0
+        while (i < t.size) {
+            var last = i
+            while (last + 1 < t.size && same(last, last + 1)) last++
+            val longest = (i..last).maxBy { t.bounds[it + 1] - t.bounds[it] }
+            texts += t.texts[i]
+            conf += t.confidence?.getOrNull(longest)
+            bounds += t.bounds[last + 1]
+            i = last + 1
+        }
+        return IntervalTier(t.name, bounds, texts, if (t.confidence != null) conf else null)
+    }
+
+    /** [mergeRepeatedPauses] for every interval tier of [doc]. */
+    fun mergeRepeatedPauses(doc: LabelDoc): LabelDoc =
+        doc.copy(tiers = doc.tiers.map { if (it is IntervalTier) mergeRepeatedPauses(it) else it })
+
+    /**
+     * Makes interval tiers end exactly at [duration]: the last interval is stretched over a gap that is only rounding
+     * ([IntervalTier.END_GAP]), a longer one becomes a pause.
+     */
     fun fitToDuration(doc: LabelDoc, duration: Double): LabelDoc = doc.copy(tiers = doc.tiers.map { t ->
         if (t !is IntervalTier || duration <= 0) return@map t
         when {
             abs(t.end - duration) < SAME_TIME -> t
+            t.size > 0 && t.end < duration && duration - t.end < IntervalTier.END_GAP -> t.copy(bounds = t.bounds.dropLast(1) + duration)
             t.end < duration -> t.copy(bounds = t.bounds + duration, texts = t.texts + "", confidence = t.confidence?.plus(null))
             else -> {
                 // cut intervals past the end
